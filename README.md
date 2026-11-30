@@ -4,31 +4,48 @@ LiveStudio 是一个在 Mac 上运行的**直播互动工作台和 9:16 素材�
 
 **LiveStudio 负责互动事件和素材调度。直播伴侣负责预览、音频采集和推流，开播也由你在伴侣里操作。** 可以用 OBS 做本地验收或作为画面中转。
 
-## 效果
+## 真实开播效果
+
+下图取自起风发布的抖音真机开播录屏。动图保留了直播间实际的画面和互动提示，完整录屏约 2 分 35 秒，含原声。
+
+<table>
+  <tr>
+    <th>真实直播间截图</th>
+    <th>真实直播间动态预览</th>
+  </tr>
+  <tr>
+    <td><img src="docs/images/live-room.jpg" alt="抖音直播间实播画面，含观众互动区" width="260"></td>
+    <td><img src="docs/images/live-preview.webp" alt="抖音开播录屏中的画面变化和进场提示" width="260"></td>
+  </tr>
+</table>
+
+[下载完整开播录屏（MP4）](https://github.com/towardsyoung/LiveStudio-Live/releases/download/live-demo/livestudio-live-demo.mp4) · [观看原帖（X）](https://x.com/samdychan/status/2126765079412776988)
+
+## 工作台截图
+
+**工作台、监视器与模拟器**
+
+![深色 LiveStudio 工作台与互动模拟器](docs/images/workbench.png)
+
+**实时互动和事件时间线**
+
+![深色 LiveStudio 实时互动与独立调试](docs/images/interaction.png)
+
+**独立竖屏输出**
+
+<img src="docs/images/portrait-output.png" alt="仅包含视频画面的 LiveStudio 竖屏输出" width="260">
+
+工作台截图来自本地 Chrome，使用数字人素材展示播放和模拟插播。上方实播录屏展示的是观众端看到的直播间。
+
+## 功能
 
 | 功能 | 可以做什么 |
 | --- | --- |
 | 工作台 | 随机轮播待机素材，导入本地视频，播放、暂停、跳过和录制演示。 |
 | 互动规则 | 为进场、关注和关键词弹幕绑定素材。当前片段播完后，按队列插播。 |
-| 实时互动 | 绑定主播后等待开播。收到事件后可核对规则、入队和播放结果。开播连接默认「只观察」。 |
+| 实时互动 | 绑定主播后等开播。收到事件后可核对规则、入队和播放结果。开播连接默认「只观察」。 |
 | 独立调试 | 无需抖音账号即可模拟事件，测重复、迟到和连续进场，也可以把样本送入播放器试播。 |
 | 竖屏输出 | 独立 720 × 1280 画布，画面只含素材。Chrome 播放素材原声，采集软件需要另行收取音频。 |
-
-**工作台、监视器与模拟器**
-
-![LiveStudio 工作台与互动模拟器](docs/images/workbench.png)
-
-**实时互动和事件时间线**
-
-![LiveStudio 实时互动与独立调试](docs/images/interaction.png)
-
-**独立竖屏输出**
-
-<img src="docs/images/portrait-output.png" alt="只含演示素材的 9:16 输出画面" width="260">
-
-以上截图来自公开版实际运行，使用随仓库提供的演示素材和模拟事件。
-
-可以参考起风发布的数字人工作台与直播伴侣真机录屏。README 里的截图展示本仓库功能，真实房间的事件和伴侣音画以你自己的测试为准。 [真机开播录屏（X）](https://x.com/samdychan/status/2126765079412776988)
 
 ## 安装并试播
 
@@ -108,4 +125,4 @@ docker run --rm --name livestudio-douyinlive \
 - `DOUYINLIVE_URL` 可指定采集器的本机地址。采集器配有 API Key 时，用 `DOUYINLIVE_API_KEY` 传给服务端。
 - 迁移旧版或查看具体录制步骤，可以读 [Mac 使用说明](使用说明.txt)。
 
-本仓库采用 [MIT 许可证](LICENSE)。真实开播视频仅引用发布者的链接。公开演示素材随仓库提供，自己的直播素材从素材库导入。
+项目代码和 `demo/` 中的演示素材采用 [MIT 许可证](LICENSE)。实播录屏、实播截帧及工作台展示截图经授权用于本项目展示，原素材权利保留。自己的直播素材可从工作台素材库导入。
