@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var s = localStorage.getItem('studio.theme.v1');
+      if (s === 'light' || s === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = s;
+      }
+    } catch (e) {}
+  </script>
+  <title>直播模拟工作台 · LiveStudio</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" class="logo-svg">
+          <rect x="3" y="4" width="13" height="16" rx="3"></rect>
+          <path d="M16 10l5-3v10l-5-3z"></path>
+          <circle cx="9.5" cy="12" r="2.2" fill="currentColor" stroke="none"></circle>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <strong>直播模拟工作台</strong>
+        <span class="brand-en">LIVE STUDIO · WORKBENCH</span>
+      </div>
+    </div>
+
+    <nav class="main-nav" aria-label="主导航">
+      <button type="button" data-tab="studio" class="active" aria-current="page">
+        <span data-icon="screen"></span>
+        <span>工作台</span>
+      </button>
+      <button type="button" data-tab="interaction">
+        <span data-icon="activity"></span>
+        <span>实时互动</span>
+      </button>
+      <button type="button" data-tab="rules">
+        <span data-icon="sliders"></span>
+        <span>互动规则</span>
+        <span class="nav-badge" id="nav-rules-count">3</span>
+      </button>
+      <button type="button" data-tab="media">
+        <span data-icon="film"></span>
+        <span>素材库</span>
+        <span class="nav-badge" id="nav-media-count">9</span>
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <span class="env-pill" title="纯浏览器本地运行，无需连接远程服务器">
+        <span class="status-dot"></span>
+        <span id="live-env-label">本地离线</span>
+      </span>
+      <button type="button" id="theme-toggle" class="icon-btn" title="切换浅色 / 深色工作台" aria-label="切换浅色或深色主题">
+        <span class="theme-icon-light" data-icon="moon"></span>
+        <span class="theme-icon-dark" data-icon="sun"></span>
+      </button>
+      <button type="button" id="open-output" class="btn-secondary" title="打开供窗口采集的 9:16 画面" disabled>
+        <span data-icon="screen"></span>
+        <span id="output-label">竖屏输出</span>
+      </button>
+      <button type="button" id="viewer" class="btn-secondary">
+        <span data-icon="expand"></span>
+        <span>观众视角</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <section id="studio" class="workspace">
+      <article class="panel preview">
+        <header class="panel-head">
+          <div class="panel-title">
+            <span class="panel-icon" data-icon="screen"></span>
+            <h2>直播监视器</h2>
+            <span class="onair"><b></b><span id="air">准备播放</span></span>
+          </div>
+          <div class="record-controls">
+            <span class="spec-badge" title="成片录制输出分辨率">720×1280 · 9:16</span>
+            <button type="button" id="record" class="record-button">
+              <b></b>
+              <span>开始录制</span>
+            </button>
+          </div>
+        </header>
+
+        <div id="playback-handoff" class="playback-handoff" hidden>
+          <div>
+            <strong>另一标签正在负责播放</strong>
+            <p id="playback-handoff-note">接管会停止原标签播放。如已打开竖屏输出，需在此页重开。</p>
+          </div>
+          <button type="button" id="take-playback" class="btn-primary" aria-describedby="playback-handoff-note">在此播放</button>
+        </div>
+
+        <div id="stage" class="stage">
+          <div class="stage-hud stage-hud-left" aria-hidden="true">
+            <span class="red-dot"></span>
+            <span>PGM · 9:16</span>
+          </div>
+          <div class="stage-hud stage-hud-right" aria-hidden="true" id="stage-status">准备播放</div>
+
+          <div id="room" class="room">
+            <video id="video" muted playsinline preload="auto" poster="assets/待机（15 秒）.jpg"></video>
+            <div class="shade"></div>
+            <div class="room-top">
+              <div class="profile">
+                <img src="assets/待机（15 秒）.jpg" alt="">
+                <div><strong>小羽</strong><small id="liked"></small></div>
+                <button id="follow">关注</button>
+              </div>
+              <button class="audience" id="audience" aria-label="查看在线观众榜单" aria-expanded="false" aria-controls="rank-sheet">
+                <span id="top-faces"></span>
+                <span id="count"></span>
+              </button>
+              <button id="leave-view" aria-label="离开直播画面">×</button>
+            </div>
+            <div class="room-tags">
+              <button id="challenge">挑战榜第37名</button>
+              <button id="plaza">直播广场　›</button>
+            </div>
+            <div class="room-campaign">
+              <button id="charge"><small>帮主播充能</small><strong><em id="energy">978</em> / 1400</strong><i id="energy-bar"></i></button>
+              <button id="campaign"><img src="assets/pk-event.jpg" alt="PK减分礼物，11.18–30 跨屏助战"></button>
+            </div>
+            <div class="chat-area">
+              <div id="arrival" class="arrival"></div>
+              <div class="chat-feed" id="chat" role="log" aria-label="直播间弹幕" aria-live="off"></div>
+            </div>
+            <div id="hearts" aria-hidden="true"></div>
+            <div class="room-bottom">
+              <form id="room-form">
+                <input id="room-msg" aria-label="直播间弹幕" placeholder="说点什么..." maxlength="100" autocomplete="off">
+                <button type="button" id="emoji" aria-label="选择表情">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z M7 10h.1 M16 10h.1 M8 15q4 4 8 0"/></svg>
+                </button>
+                <button id="room-send" title="发送弹幕" hidden><i data-icon="send"></i></button>
+              </form>
+              <button class="like" id="like" title="点赞"><img src="assets/heart.png" alt=""></button>
+              <button id="gift" title="赠送模拟礼物"><img src="assets/gift.png" alt=""></button>
+              <button id="share" title="分享直播间">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3l9 8-9 8v-5C8 14 4 16 1 21c1-9 5-13 13-13z"/></svg>
+              </button>
+            </div>
+            <div id="room-menu" hidden>
+              <button class="sheet-backdrop" aria-label="收起面板"></button>
+              <section class="sheet">
+                <div class="handle"></div>
+                <div class="sheet-heading"><strong id="menu-title"></strong><button id="menu-close" aria-label="关闭面板">×</button></div>
+                <div id="menu-body"></div>
+              </section>
+            </div>
+            <div id="rank-sheet" hidden>
+              <button class="sheet-backdrop" aria-label="关闭在线榜"></button>
+              <section class="sheet" aria-label="在线榜">
+                <div class="handle"></div>
+                <div class="sheet-heading"><strong>在线榜</strong><span id="sheet-count"></span><button id="close-rank" aria-label="关闭榜单">×</button></div>
+                <ol id="leaders"></ol>
+              </section>
+            </div>
+          </div>
+          <button type="button" id="exit-view" class="btn-secondary">退出观众视角</button>
+        </div>
+
+        <div class="transport-wrap">
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <div class="transport">
+            <button type="button" id="play" class="play" aria-label="播放" disabled></button>
+            <div class="playing">
+              <div class="playing-meta">
+                <span class="mode" id="mode">待机轮播</span>
+                <span class="timecode" id="timecode">00:00 / 00:00</span>
+              </div>
+              <strong id="clipname">待机</strong>
+            </div>
+            <div class="tools">
+              <button type="button" id="next-clip" title="切至下一段（待播队列或待机）" aria-label="切至下一段"><i data-icon="skip"></i></button>
+              <button type="button" id="sound" title="开启声音"></button>
+              <button type="button" id="enlarge" title="观众视角"><i data-icon="expand"></i></button>
+            </div>
+          </div>
+          <div class="queue-strip" id="queue-strip">
+            <span class="queue-label" id="queue">等待队列 0</span>
+            <div class="queue-items" id="queue-items"></div>
+            <button type="button" id="clear-queue" class="text-btn" hidden>清空队列</button>
+          </div>
+        </div>
+
+        <div class="record-result" id="record-result" hidden>
+          <span role="status" id="record-note"></span>
+          <a id="record-download" hidden>保存录像</a>
+        </div>
+      </article>
+
+      <aside class="inspector">
+        <article class="panel simulator">
+          <header class="panel-head">
+            <div class="panel-title">
+              <span class="panel-icon" data-icon="bolt"></span>
+              <h2>事件模拟器</h2>
+            </div>
+            <span class="shortcut-hint" title="键盘未在输入框内时，按 1 / 2 / 3 快速触发互动">快捷键 1·2·3</span>
+          </header>
+          <div class="controls">
+            <div class="section-row">
+              <h3>快捷互动</h3>
+              <button type="button" class="link-btn" id="goto-rules">配置规则 ›</button>
+            </div>
+            <div class="quick">
+              <button type="button" data-event="join">
+                <kbd>1</kbd>
+                <span class="tile mint"><i data-icon="enter"></i></span>
+                <span class="quick-name">观众进场</span>
+                <small class="quick-target" data-target-for="join">待读取</small>
+              </button>
+              <button type="button" data-event="follow">
+                <kbd>2</kbd>
+                <span class="tile rose"><i data-icon="userplus"></i></span>
+                <span class="quick-name">关注主播</span>
+                <small class="quick-target" data-target-for="follow">待读取</small>
+              </button>
+              <button type="button" data-event="like">
+                <kbd>3</kbd>
+                <span class="tile amber"><i data-icon="heart"></i></span>
+                <span class="quick-name">观众点赞</span>
+                <small class="quick-target" data-target-for="like">待读取</small>
+              </button>
+            </div>
+
+            <div class="section-row">
+              <h3>模拟观众弹幕</h3>
+              <span class="section-tip">按规则顺序匹配关键词</span>
+            </div>
+            <form id="sim-form" class="sim-form">
+              <input id="sim-msg" aria-label="模拟弹幕内容" placeholder="输入观众弹幕，如：你是不是AI" maxlength="100" autocomplete="off">
+              <button type="submit" class="send" title="发送模拟弹幕">
+                <i data-icon="send"></i>
+                <span>发送</span>
+              </button>
+            </form>
+            <div id="presets" class="presets" aria-label="快捷弹幕测试"></div>
+          </div>
+        </article>
+
+        <article class="panel activity">
+          <header class="panel-head">
+            <div class="panel-title">
+              <span class="panel-icon" data-icon="activity"></span>
+              <h2>事件记录</h2>
+            </div>
+            <div class="activity-actions">
+              <div class="segmented" id="log-filter" role="group" aria-label="筛选日志类型">
+                <button type="button" data-filter="all" class="active" aria-pressed="true">全部</button>
+                <button type="button" data-filter="triggered" aria-pressed="false">触发视频</button>
+              </div>
+              <button type="button" id="clear" class="text-btn" title="清空日志">
+                <i data-icon="trash"></i>
+                <span>清空</span>
+              </button>
+            </div>
+          </header>
+          <ol id="logs" aria-live="polite"></ol>
+          <footer class="log-footer">
+            <span><b></b> 实时监听互动事件</span>
+            <span id="log-stats">最近 0 条</span>
+          </footer>
+        </article>
+      </aside>
+    </section>
+
+    <section id="interaction" class="settings-view live-page" hidden>
+      <header class="view-header live-title">
+        <div><h1>实时互动</h1><p id="live-owner-note">等待工作台就绪</p></div>
+        <span id="live-mode" class="live-badge">只观察</span>
+      </header>
+      <div class="live-overview">
+        <article class="panel live-card">
+          <h2>主播与连接</h2>
+          <form id="live-target-form" class="live-target-form">
+            <select id="live-target-kind" aria-label="绑定方式">
+              <option value="douyin_handle">抖音号</option><option value="live_url">直播链接</option>
+            </select>
+            <input id="live-target" placeholder="输入抖音号" maxlength="2048" aria-label="抖音号或直播链接" required>
+            <button id="live-resolve" class="btn-secondary">识别</button>
+          </form>
+          <div id="live-candidate" class="live-inline" hidden>
+            <span id="live-candidate-name"></span>
+            <button type="button" id="live-save" class="btn-primary">确认绑定</button>
+            <button type="button" id="live-manual" class="btn-secondary">仅连接本场</button>
+          </div>
+          <div class="live-inline">
+            <label class="live-check"><input type="checkbox" id="live-auto" checked> 开播后自动连接</label>
+            <button type="button" id="live-watch" class="text-btn">监听绑定主播</button>
+            <button type="button" id="live-stop" class="text-btn">停止监听</button>
+          </div>
+          <p id="live-binding" class="section-tip"></p>
+          <p id="live-feedback" class="live-feedback" role="status"></p>
+        </article>
+        <article class="panel live-card live-status">
+          <div class="live-inline live-status-head"><h2>房间状态</h2><strong id="live-state">空闲</strong></div>
+          <dl>
+            <dt>直播链接</dt><dd><a id="live-room-link" target="_blank" rel="noreferrer" hidden></a><span id="live-room-empty">—</span></dd>
+            <dt>本场房间 ID</dt><dd id="live-room-id">—</dd>
+            <dt>最近事件</dt><dd id="live-last-event">—</dd>
+          </dl>
+          <p id="live-error" class="live-feedback"></p>
+          <div class="live-inline">
+            <button type="button" id="live-arm" class="btn-primary">启用自动插播</button>
+            <label class="live-check"><input type="checkbox" id="live-join"> 允许进场插播</label>
+          </div>
+        </article>
+      </div>
+      <div class="live-workspace">
+        <article class="panel live-card">
+          <div class="live-inline live-status-head"><h2>事件时间线</h2><span id="live-event-count" class="section-tip">0 条</span></div>
+          <div class="live-inline live-filters">
+            <select id="live-filter-source" aria-label="筛选来源"><option value="">全部来源</option><option value="douyinLive">抖音</option><option value="simulator">模拟</option><option value="replay">回放</option></select>
+            <select id="live-filter-type" aria-label="筛选类型"><option value="">全部类型</option><option value="chat">弹幕</option><option value="join">进场</option><option value="follow">关注</option><option value="like">点赞</option><option value="gift">礼物</option><option value="diagnostic">诊断</option></select>
+            <select id="live-filter-result" aria-label="筛选结果"><option value="">全部结果</option><option value="observe">只观察</option><option value="queued">已入队</option><option value="playing">播放中</option><option value="finished">已播完</option><option value="blocked">未播原因</option></select>
+          </div>
+          <div id="live-events" class="live-events"></div>
+        </article>
+        <aside class="live-side">
+          <article class="panel live-card">
+            <h2>独立调试</h2>
+            <form id="live-debug-form" class="live-debug-form">
+              <select id="live-debug-type" aria-label="测试事件"><option value="chat">弹幕</option><option value="join">进场</option><option value="follow">关注</option><option value="like">点赞</option><option value="gift">礼物</option></select>
+              <input id="live-debug-text" value="刚下班" placeholder="输入弹幕" maxlength="500" aria-label="测试弹幕">
+              <button class="btn-secondary">测试规则</button>
+            </form>
+            <div class="live-inline">
+              <button type="button" class="text-btn" data-live-scenario="duplicate">重复</button>
+              <button type="button" class="text-btn" data-live-scenario="burst">连续进场</button>
+              <button type="button" class="text-btn" data-live-scenario="late">迟到</button>
+              <button type="button" class="text-btn" data-live-scenario="disconnect">掉线</button>
+            </div>
+            <p id="live-debug-feedback" class="live-feedback" role="status"></p>
+          </article>
+          <article class="panel live-card live-status">
+            <h2>Chrome 输出</h2>
+            <dl>
+              <dt>播出素材</dt><dd id="live-output-clip">—</dd>
+              <dt>播放位置</dt><dd id="live-output-time">—</dd>
+              <dt>竖屏画布</dt><dd id="live-output-frame">未打开</dd>
+            </dl>
+          </article>
+        </aside>
+      </div>
+    </section>
+
+    <section id="rules" class="settings-view" hidden></section>
+    <section id="media" class="settings-view" hidden></section>
+  </main>
+
+  <dialog id="media-preview-dialog" closedby="any" aria-labelledby="preview-dialog-title">
+    <div class="dialog-shell">
+      <header class="dialog-head">
+        <div>
+          <h1 id="preview-dialog-title">素材预览</h1>
+          <p id="preview-dialog-meta"></p>
+        </div>
+        <button type="button" id="preview-dialog-close" class="icon-btn" aria-label="关闭预览">×</button>
+      </header>
+      <div class="dialog-video-wrap">
+        <video id="preview-dialog-video" controls playsinline></video>
+      </div>
+      <footer class="dialog-foot">
+        <div id="preview-dialog-refs" class="ref-pills"></div>
+        <button type="button" id="preview-dialog-done" class="btn-secondary">关闭</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <template id="output-template">
+    <style>
+      html, body { margin: 0; width: 100%; height: 100%; background: #000; }
+      body { display: grid; place-items: center; overflow: hidden; }
+      canvas { display: block; width: min(100vw, 56.25vh); height: auto; }
+    </style>
+    <canvas width="720" height="1280" aria-label="LiveStudio 竖屏输出画面"></canvas>
+  </template>
+  <script src="app.js"></script>
+  <script src="audience.js"></script>
+  <script src="recorder.js"></script>
+  <script src="interaction.js"></script>
+</body>
+</html>

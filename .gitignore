@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+*.log
+
+# Personal media and the legacy file-mode recording bundle.
+/*.mp4
+/assets/
