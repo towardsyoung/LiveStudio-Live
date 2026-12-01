@@ -171,6 +171,10 @@
     return time => {
       if (video.readyState >= 2) cover(frame,video,0,0,width,height);
       ctx.drawImage(background,0,0);
+      if (!room.classList.contains('is-simulated')) {
+        lastOverlay = -Infinity;
+        return;
+      }
       ctx.fillStyle=shade;ctx.fillRect(0,0,width,height);
       const r = room.getBoundingClientRect();
       if (!r.width || !r.height) return;

@@ -13,6 +13,7 @@
     } catch (e) {}
   </script>
   <title>直播模拟工作台 · LiveStudio</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -64,10 +65,6 @@
       <button type="button" id="open-output" class="btn-secondary" title="打开供窗口采集的 9:16 画面" disabled>
         <span data-icon="screen"></span>
         <span id="output-label">竖屏输出</span>
-      </button>
-      <button type="button" id="viewer" class="btn-secondary">
-        <span data-icon="expand"></span>
-        <span>观众视角</span>
       </button>
     </div>
   </header>
@@ -183,7 +180,8 @@
             <div class="tools">
               <button type="button" id="next-clip" title="切至下一段（待播队列或待机）" aria-label="切至下一段"><i data-icon="skip"></i></button>
               <button type="button" id="sound" title="开启声音"></button>
-              <button type="button" id="enlarge" title="观众视角"><i data-icon="expand"></i></button>
+              <button type="button" id="toggle-sim" class="tool-pill" aria-pressed="false" title="展示直播间模拟画面"><i data-icon="radio"></i><span>模拟直播</span></button>
+              <button type="button" id="enlarge" class="tool-pill" title="全屏观众视角" aria-label="观众视角"><i data-icon="expand"></i><span>观众视角</span></button>
             </div>
           </div>
           <div class="queue-strip" id="queue-strip">
@@ -277,79 +275,178 @@
 
     <section id="interaction" class="settings-view live-page" hidden>
       <header class="view-header live-title">
-        <div><h1>实时互动</h1><p id="live-owner-note">等待工作台就绪</p></div>
+        <div>
+          <h1>实时互动</h1>
+          <p id="live-owner-note">等待工作台就绪</p>
+        </div>
         <span id="live-mode" class="live-badge">只观察</span>
       </header>
+
       <div class="live-overview">
         <article class="panel live-card">
-          <h2>主播与连接</h2>
-          <form id="live-target-form" class="live-target-form">
-            <select id="live-target-kind" aria-label="绑定方式">
-              <option value="douyin_handle">抖音号</option><option value="live_url">直播链接</option>
-            </select>
-            <input id="live-target" placeholder="输入抖音号" maxlength="2048" aria-label="抖音号或直播链接" required>
-            <button id="live-resolve" class="btn-secondary">识别</button>
-          </form>
-          <div id="live-candidate" class="live-inline" hidden>
-            <span id="live-candidate-name"></span>
-            <button type="button" id="live-save" class="btn-primary">确认绑定</button>
-            <button type="button" id="live-manual" class="btn-secondary">仅连接本场</button>
+          <div class="live-card-head">
+            <h2>主播与连接</h2>
           </div>
-          <div class="live-inline">
-            <label class="live-check"><input type="checkbox" id="live-auto" checked> 开播后自动连接</label>
-            <button type="button" id="live-watch" class="text-btn">监听绑定主播</button>
-            <button type="button" id="live-stop" class="text-btn">停止监听</button>
+          <div class="live-card-body">
+            <form id="live-target-form" class="live-target-form">
+              <select id="live-target-kind" aria-label="绑定方式">
+                <option value="douyin_handle">抖音号</option>
+                <option value="live_url">直播链接</option>
+              </select>
+              <input id="live-target" placeholder="输入抖音号" maxlength="2048" aria-label="抖音号或直播链接" required>
+              <button id="live-resolve" class="btn-secondary">识别</button>
+            </form>
+            <div id="live-candidate" class="live-inline live-candidate-bar" hidden>
+              <span id="live-candidate-name"></span>
+              <div class="live-inline">
+                <button type="button" id="live-save" class="btn-primary btn-sm">确认绑定</button>
+                <button type="button" id="live-manual" class="btn-secondary btn-sm">仅连接本场</button>
+              </div>
+            </div>
+            <div class="live-control-row">
+              <label class="live-check"><input type="checkbox" id="live-auto" checked><span>开播后自动连接</span></label>
+              <div class="live-btn-group">
+                <button type="button" id="live-watch" class="btn-secondary btn-sm">监听绑定主播</button>
+                <button type="button" id="live-stop" class="btn-secondary btn-sm">停止监听</button>
+              </div>
+            </div>
+            <div class="live-meta-foot">
+              <p id="live-binding" class="section-tip"></p>
+              <p id="live-feedback" class="live-feedback" role="status"></p>
+            </div>
           </div>
-          <p id="live-binding" class="section-tip"></p>
-          <p id="live-feedback" class="live-feedback" role="status"></p>
         </article>
+
         <article class="panel live-card live-status">
-          <div class="live-inline live-status-head"><h2>房间状态</h2><strong id="live-state">空闲</strong></div>
-          <dl>
-            <dt>直播链接</dt><dd><a id="live-room-link" target="_blank" rel="noreferrer" hidden></a><span id="live-room-empty">—</span></dd>
-            <dt>本场房间 ID</dt><dd id="live-room-id">—</dd>
-            <dt>最近事件</dt><dd id="live-last-event">—</dd>
-          </dl>
-          <p id="live-error" class="live-feedback"></p>
-          <div class="live-inline">
-            <button type="button" id="live-arm" class="btn-primary">启用自动插播</button>
-            <label class="live-check"><input type="checkbox" id="live-join"> 允许进场插播</label>
+          <div class="live-card-head">
+            <h2>房间状态</h2>
+            <strong id="live-state">空闲</strong>
+          </div>
+          <div class="live-card-body">
+            <dl class="meta-dl">
+              <dt>直播链接</dt><dd><a id="live-room-link" target="_blank" rel="noreferrer" hidden></a><span id="live-room-empty">—</span></dd>
+              <dt>本场房间 ID</dt><dd id="live-room-id">—</dd>
+              <dt>房间动态</dt><dd id="live-room-info">—</dd>
+              <dt>最近事件</dt><dd id="live-last-event">—</dd>
+            </dl>
+            <p id="live-error" class="live-feedback"></p>
+            <div class="live-control-row live-arm-row">
+              <button type="button" id="live-arm" class="btn-primary">启用自动插播</button>
+              <label class="live-check"><input type="checkbox" id="live-join"><span>允许进场插播</span></label>
+            </div>
           </div>
         </article>
       </div>
+
       <div class="live-workspace">
-        <article class="panel live-card">
-          <div class="live-inline live-status-head"><h2>事件时间线</h2><span id="live-event-count" class="section-tip">0 条</span></div>
-          <div class="live-inline live-filters">
-            <select id="live-filter-source" aria-label="筛选来源"><option value="">全部来源</option><option value="douyinLive">抖音</option><option value="simulator">模拟</option><option value="replay">回放</option></select>
-            <select id="live-filter-type" aria-label="筛选类型"><option value="">全部类型</option><option value="chat">弹幕</option><option value="join">进场</option><option value="follow">关注</option><option value="like">点赞</option><option value="gift">礼物</option><option value="diagnostic">诊断</option></select>
-            <select id="live-filter-result" aria-label="筛选结果"><option value="">全部结果</option><option value="observe">只观察</option><option value="queued">已入队</option><option value="playing">播放中</option><option value="finished">已播完</option><option value="blocked">未播原因</option></select>
-          </div>
-          <div id="live-events" class="live-events"></div>
-        </article>
-        <aside class="live-side">
-          <article class="panel live-card">
-            <h2>独立调试</h2>
-            <form id="live-debug-form" class="live-debug-form">
-              <select id="live-debug-type" aria-label="测试事件"><option value="chat">弹幕</option><option value="join">进场</option><option value="follow">关注</option><option value="like">点赞</option><option value="gift">礼物</option></select>
-              <input id="live-debug-text" value="刚下班" placeholder="输入弹幕" maxlength="500" aria-label="测试弹幕">
-              <button class="btn-secondary">测试规则</button>
-            </form>
-            <div class="live-inline">
-              <button type="button" class="text-btn" data-live-scenario="duplicate">重复</button>
-              <button type="button" class="text-btn" data-live-scenario="burst">连续进场</button>
-              <button type="button" class="text-btn" data-live-scenario="late">迟到</button>
-              <button type="button" class="text-btn" data-live-scenario="disconnect">掉线</button>
+        <div class="live-main">
+          <article class="panel live-card live-timeline-panel">
+            <div class="live-card-head">
+              <h2>事件时间线</h2>
+              <span id="live-event-count" class="count-chip">0 条</span>
             </div>
-            <p id="live-debug-feedback" class="live-feedback" role="status"></p>
+            <div class="live-filters-bar">
+              <select id="live-filter-source" aria-label="筛选来源"><option value="">全部来源</option><option value="douyinLive">抖音</option><option value="simulator">模拟</option><option value="replay">回放</option></select>
+              <select id="live-filter-type" aria-label="筛选类型"><option value="">全部类型</option><option value="chat">弹幕</option><option value="join">进场</option><option value="follow">关注</option><option value="like">点赞</option><option value="gift">礼物</option><option value="share">分享</option><option value="diagnostic">诊断</option></select>
+              <select id="live-filter-result" aria-label="筛选结果"><option value="">全部结果</option><option value="observe">只观察</option><option value="queued">已入队</option><option value="playing">播放中</option><option value="finished">已播完</option><option value="blocked">未播原因</option></select>
+            </div>
+            <div id="live-events" class="live-events"></div>
           </article>
-          <article class="panel live-card live-status">
-            <h2>Chrome 输出</h2>
-            <dl>
-              <dt>播出素材</dt><dd id="live-output-clip">—</dd>
-              <dt>播放位置</dt><dd id="live-output-time">—</dd>
-              <dt>竖屏画布</dt><dd id="live-output-frame">未打开</dd>
-            </dl>
+
+          <div class="live-tools-row">
+            <article class="panel live-card">
+              <div class="live-card-head">
+                <h2>独立调试</h2>
+              </div>
+              <div class="live-card-body">
+                <form id="live-debug-form" class="live-debug-form">
+                  <select id="live-debug-type" aria-label="测试事件"><option value="chat">弹幕</option><option value="join">进场</option><option value="follow">关注</option><option value="like">点赞</option><option value="gift">礼物</option><option value="share">分享</option></select>
+                  <input id="live-debug-text" value="刚下班" placeholder="输入弹幕" maxlength="500" aria-label="测试弹幕">
+                  <button class="btn-secondary">测试规则</button>
+                </form>
+                <div class="scenario-chips">
+                  <button type="button" class="chip-btn" data-live-scenario="duplicate">重复</button>
+                  <button type="button" class="chip-btn" data-live-scenario="burst">连续进场</button>
+                  <button type="button" class="chip-btn" data-live-scenario="late">迟到</button>
+                  <button type="button" class="chip-btn" data-live-scenario="disconnect">掉线</button>
+                </div>
+                <p id="live-debug-feedback" class="live-feedback" role="status"></p>
+              </div>
+            </article>
+
+            <article class="panel live-card live-status">
+              <div class="live-card-head">
+                <h2>Chrome 输出</h2>
+              </div>
+              <div class="live-card-body">
+                <dl class="meta-dl">
+                  <dt>播出素材</dt><dd id="live-output-clip">—</dd>
+                  <dt>播放位置</dt><dd id="live-output-time">—</dd>
+                  <dt>竖屏画布</dt><dd id="live-output-frame">未打开</dd>
+                </dl>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <aside class="live-side">
+          <article class="panel live-card live-model-card">
+            <div class="live-card-head">
+              <h2>语义匹配模型设置</h2>
+              <label class="live-check toggle-pill"><input type="checkbox" id="jev-enabled"><span>未命中时调用</span></label>
+            </div>
+            <div class="live-card-body">
+              <div class="model-form-grid">
+                <label class="field">
+                  <span class="field-label">供应商接口协议</span>
+                  <select id="model-protocol">
+                    <option value="decisions">Decisions API（如 B.AI）</option>
+                    <option value="chat">OpenAI 兼容 · Chat Completions</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field-label">模型 ID</span>
+                  <input id="jev-model" value="jev-1.13.0" placeholder="填写供应商提供的模型 ID">
+                </label>
+                <label class="field span-2">
+                  <span class="field-label">供应商接口地址</span>
+                  <input type="url" id="model-endpoint" value="https://api.b.ai/v1/decisions">
+                </label>
+                <label class="field span-2">
+                  <span class="field-label">API Key</span>
+                  <input type="password" id="jev-key" autocomplete="off" placeholder="留空保留已保存的密钥">
+                </label>
+                <label class="field">
+                  <span class="field-label">置信度门槛</span>
+                  <input type="number" id="jev-threshold" min="0" max="1" step="0.01" value="0.8">
+                </label>
+                <label class="field">
+                  <span class="field-label">超时（毫秒）</span>
+                  <input type="number" id="jev-timeout" min="250" max="10000" value="2500">
+                </label>
+              </div>
+              <div class="model-actions-row">
+                <button type="button" id="jev-save" class="btn-primary">保存模型设置</button>
+                <button type="button" id="jev-ping" class="btn-secondary">测试模型连接</button>
+              </div>
+              <div class="model-test-bar">
+                <input id="jev-text" placeholder="输入测试弹幕验证命中结果" aria-label="测试弹幕">
+                <button type="button" id="jev-test" class="btn-secondary">测试路由</button>
+              </div>
+              <p id="jev-status" class="live-feedback" role="status"></p>
+            </div>
+          </article>
+
+          <article class="panel live-card">
+            <div class="live-card-head">
+              <h2>高频未命中问法</h2>
+              <button type="button" id="miss-refresh" class="btn-secondary btn-sm">刷新列表</button>
+            </div>
+            <div class="live-card-body">
+              <div id="miss-list" class="miss-list">
+                <p class="section-tip">点击右上角「刷新列表」查看未命中的高频观众问法。</p>
+              </div>
+            </div>
           </article>
         </aside>
       </div>

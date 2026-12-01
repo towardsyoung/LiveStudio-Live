@@ -4,11 +4,12 @@
   const bindingKey = 'studio.live.binding.v1';
   const isLocal = location.protocol === 'http:' && location.hostname === '127.0.0.1';
   const states = { idle: '空闲', watching: '等待开播', connecting: '连接中', ready: '已连接', reconnecting: '重连中', unavailable: '暂不可用' };
-  const types = { chat: '弹幕', join: '进场', follow: '关注', like: '点赞', gift: '礼物', diagnostic: '诊断' };
+  const types = { chat: '弹幕', join: '进场', follow: '关注', like: '点赞', gift: '礼物', share:'分享', diagnostic: '诊断' };
   const sources = { douyinLive: '抖音', simulator: '模拟', replay: '回放' };
   const results = {
+    matched:'语义命中',fansclub:'粉丝团消息', emoji:'表情互动', model_key:'尚未配置密钥', model_error:'模型请求失败', model_busy:'模型繁忙', model_timeout:'模型超时', pending:'语义判断中',
     observe: '只观察', queued: '已入队', playing: '播放中', finished: '已播完', no_match: '未命中规则',
-    media_error: '素材不可用', expired: '事件过期', session_cleared: '会话已结束或关闭插播', rate_limited: '进场限流',
+    media_error: '素材不可用', expired: '事件过期', session_cleared: '会话已结束或关闭插播', rate_limited: '互动冷却中',
     queue_full: '待播队列已满', paused: '工作台已暂停', skipped: '已移除或跳过', observer: '仅观察标签',
     observation_only: '此类型只记录', join_disabled: '进场插播未启用', duplicate: '重复事件',
     invalid_event: '无效事件', unknown_join_action: '未识别的进场动作', unknown_social_action: '未识别的社交动作',
@@ -63,6 +64,7 @@
 
   function setStatus(next) {
     if (next.state !== 'ready' || next.sessionId !== status.sessionId) {
+      likeCount=0;giftGroups.clear();
       armLive(null);
       armedAt = 0;
     }
@@ -81,6 +83,8 @@
     $('live-state').textContent = states[status.state] || states.idle;
     $('live-state').dataset.state = status.state;
     $('live-room-id').textContent = status.roomId || (status.state === 'ready' ? '待确认' : '—');
+    const info=status.state==='ready' && status.roomInfo || {};
+    $('live-room-info').textContent=[info.online!=null && '在线 '+info.online,info.summary,info.rankEntries!=null && '榜单 '+info.rankEntries+' 条',info.control].filter(Boolean).join(' · ') || '—';
     $('live-last-event').textContent = time(status.lastEventAt);
     $('live-error').textContent = status.lastError || '';
     const link = $('live-room-link');
@@ -152,20 +156,127 @@
     return row;
   }
 
-  function ingest(event, frame, historical = false) {
+  function candidates() {
+    return config.comments.map((rule,index)=>({rule,id:'r'+index,description:JSON.stringify({
+      intent:rule.intent || rule.words, keywords:rule.words,
+      replies:poolFor(rule.clip,rule.extra).filter(n=>clips.has(n)).map(n=>config.lines[n] || n)
+    })})).filter(c=>poolFor(c.rule.clip,c.rule.extra).some(n=>clips.has(n)));
+  }
+  async function decide(text,record,test=false) {
+    const choices=candidates();
+    const result=await api('/decide',{text,record,test,rules:choices.map(({id,description})=>({id,description}))});
+    const selected=choices.find(c=>c.id===result.id);
+    const current=selected && candidates().find(c=>c.rule===selected.rule && c.description===selected.description);
+    return {result,match:current && matchInteraction('chat',text,current.rule)};
+  }
+  function modelMessage(result) {
+    return [results[result.outcome] || result.outcome,result.http,
+      result.confidence != null && '置信度 '+result.confidence,result.ms != null && result.ms+' ms'].filter(Boolean).join(' · ');
+  }
+  async function modelAction(fn) {
+    try {await fn();} catch(e){report('jev-status',e.message);}
+  }
+  function displayModel(c) {
+    $('model-protocol').value=c.protocol; $('model-endpoint').value=c.endpoint;
+    $('jev-enabled').checked=c.enabled; $('jev-model').value=c.model; $('jev-threshold').value=c.threshold;
+    $('jev-timeout').value=c.timeout; $('jev-key').value='';
+    report('jev-status',c.hasKey?'密钥已保存':'尚未配置密钥');
+  }
+  $('model-protocol').onchange=()=>{
+    const decisions=$('model-protocol').value==='decisions';
+    $('model-endpoint').value=decisions?'https://api.b.ai/v1/decisions':'';
+    $('model-endpoint').placeholder='https://服务商域名/v1/chat/completions';
+    $('jev-model').value=decisions?'jev-1.13.0':'';
+    $('jev-key').value='';
+    report('jev-status','切换供应商后请填写对应的模型 ID 和密钥');
+  };
+  if(isLocal) modelAction(async()=>displayModel(await api('/model')));
+  if(!isLocal) {
+    for(const id of ['jev-save','jev-test','jev-ping','miss-refresh']) $(id).disabled=true;
+    report('jev-status','启动本机工作台服务后可配置语义匹配');
+  }
+  $('jev-save').onclick=()=>modelAction(async()=>displayModel(await api('/model',{
+    enabled:$('jev-enabled').checked,protocol:$('model-protocol').value,endpoint:$('model-endpoint').value.trim(),model:$('jev-model').value,threshold:Number($('jev-threshold').value),
+    timeout:Number($('jev-timeout').value),key:$('jev-key').value || undefined
+  })));
+  $('jev-test').onclick=()=>modelAction(async()=>{
+    const text=$('jev-text').value.trim(); if(!text) return report('jev-status','请输入弹幕');
+    const local=matchInteraction('chat',text); if(local.clipName) return report('jev-status','关键词命中 · '+local.clipName);
+    const {result,match}=await decide(text,false,true);
+    report('jev-status',[modelMessage(result),match?.clipName].filter(Boolean).join(' · '));
+  });
+  $('jev-ping').onclick=()=>modelAction(async()=>{
+    const result=await api('/decide',{test:true,text:'你好',rules:[{id:'r0',description:'问候'}]});
+    report('jev-status',result.ms!=null?'已连接 · '+result.ms+' ms':modelMessage(result));
+  });
+  $('miss-refresh').onclick=()=>modelAction(async()=>{
+    const list=$('miss-list'); list.replaceChildren();
+    for(const item of await api('/misses')){
+      const line=el('div','miss-item');
+      const head=el('div','miss-item-head');
+      head.append(el('strong','',item.sample),el('span','section-tip',item.hits+' 次 · '+time(item.last)));
+      const actions=el('div','miss-item-actions');
+      const select=el('select'); select.add(new Option('新建规则','new'));
+      for(const [i,r] of config.comments.entries()) select.add(new Option(r.intent || r.words || '未命名规则',i));
+      const add=el('button','btn-secondary btn-sm','加入规则'), hide=el('button','text-btn danger','忽略');
+      add.type = hide.type = 'button';
+      async function dismiss(){await api('/misses/hide',{term:item.term});line.remove();}
+      add.onclick=()=>modelAction(async()=>{
+        if(!playbackOwner) return report('jev-status','请在主控工作台编辑');
+        const r=config.comments[select.value];
+        if(r) r.words=[...new Set([...words(r.words),item.sample])].join('，');
+        else config.comments.push({words:item.sample,clip:'',intent:item.sample});
+        save();presets();rules(); await dismiss();
+      });
+      hide.onclick=()=>modelAction(dismiss);
+      actions.append(select,add,hide);
+      line.append(head,actions); list.append(line);
+    }
+    if(!list.children.length) list.append(el('p','section-tip','暂无待补充问法'));
+  });
+  let likeCount=0;
+  const giftGroups=new Set();
+  async function ingest(event, frame, historical = false) {
     if (frame === 'diagnostic') {
       addRow(event, {}, event.reason, true);
       return;
     }
-    const match = matchInteraction(event.type, event.data?.text || '');
+    let match = matchInteraction(event.type, event.data?.text || '',undefined,event.data?.giftId);
     const row = addRow(event, match, interactionExpiry(event) <= Date.now() ? 'expired' : match.clipName ? 'observe' : 'no_match');
     if (!row || historical || frame !== 'interaction') return;
     status.lastEventAt = event.receivedAt;
     $('live-last-event').textContent = time(event.receivedAt);
-    if (!liveArmedSession || event.sessionId !== liveArmedSession || Date.parse(event.receivedAt) <= armedAt) return;
-    if (event.type === 'like' || event.type === 'gift') row.outcome = 'observation_only';
-    else if (event.type === 'join' && !$('live-join').checked) row.outcome = 'join_disabled';
+    if(!playbackOwner || status.sessionId !== event.sessionId || interactionExpiry(event)<=Date.now()) return;
+    if(event.type==='chat' && !match.clipName){
+      row.outcome='pending';
+      try {
+        const decision=await decide(event.data.text,true);
+        row.model=modelMessage(decision.result);
+        match=decision.match;
+        row.outcome=match?'observe':decision.result.outcome==='matched'?'no_match':decision.result.outcome;
+        if(match) row.match=match;
+      } catch {
+        row.outcome = 'model_error';
+        scheduleRender();
+        return;
+      }
+      scheduleRender();
+      if(!match) return;
+    }
+    if (!playbackOwner || !liveArmedSession || event.sessionId !== liveArmedSession || Date.parse(event.receivedAt) <= armedAt) return;
+    if(event.type==='like'){
+      likeCount+=event.data.count || 1;
+      if(likeCount<config.likeThreshold) {row.outcome='observation_only';return;}
+      likeCount%=config.likeThreshold;
+    }
+    if(event.type==='gift' && event.data.groupId && event.data.groupId!=='0'){
+      const id=event.data.groupId;
+      if(giftGroups.has(id)) {row.outcome='duplicate';return;}
+      giftGroups.add(id); if(giftGroups.size>2048) giftGroups.delete(giftGroups.values().next().value);
+    }
+    if (event.type === 'join' && !$('live-join').checked) row.outcome = 'join_disabled';
     else row.outcome = enqueueInteraction(event, 'live', match);
+    scheduleRender();
   }
 
   function scheduleRender() {
@@ -201,6 +312,8 @@
       const detail = el('div', 'live-event-detail');
       detail.append(el('p', '', '规则 ' + (types[row.match.rule] || row.match.rule || '—')),
         el('p', '', '素材 ' + (row.match.clipName || '—')));
+      if(event.type==='gift') detail.append(el('p','', '礼物 '+(event.data.name || '')+' · ID '+(event.data.giftId || '未知')));
+      if(row.model) detail.append(el('p','',row.model));
       if (event.receivedAt) detail.append(el('p', '', '收到 ' + time(event.receivedAt, true)));
       for (const step of row.steps) detail.append(el('p', '', time(step.at, true) + ' ' + results[step.result]));
       if (!row.notice && event.source !== 'douyinLive' && !event.eventId?.startsWith('manual-') && row.match.clipName &&
@@ -209,7 +322,7 @@
         trial.type = 'button';
         trial.onclick = () => {
           if (liveArmedSession || !playbackOwner) return;
-          row.outcome = enqueueInteraction(event, 'debug', matchInteraction(event.type, event.data?.text || ''));
+          row.outcome = enqueueInteraction(event, 'debug', matchInteraction(event.type, event.data?.text || '', undefined, event.data?.giftId));
           scheduleRender();
         };
         detail.append(trial);
@@ -223,6 +336,7 @@
   window.addEventListener('studio-playback-result', ({ detail: { job, result, at } }) => {
     const row = rows.find(item => !item.notice && item.key === eventKey(job));
     if (!row) return;
+    row.match.clipName=job.clipName;
     row.outcome = result;
     row.steps.push({ result, at });
     scheduleRender();

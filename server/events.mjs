@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-export const eventTypes = new Set(['chat', 'follow', 'join', 'like', 'gift']);
+export const eventTypes = new Set(['chat', 'follow', 'join', 'like', 'gift', 'share']);
 const string = (value, limit) => {
   if (typeof value === 'string') return value.trim().slice(0, limit);
   if (Number.isSafeInteger(value)) return String(value);
@@ -26,6 +26,7 @@ export function normalizeEvent(raw, context) {
     data.count = Number.isSafeInteger(count) && count > 0 ? count : 1;
   }
   if (raw.type === 'gift') {
+    data.groupId = string(raw.data?.groupId,100);
     data.giftId = string(raw.data?.giftId, 100);
     data.name = string(raw.data?.name, 100);
   }

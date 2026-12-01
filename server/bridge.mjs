@@ -68,6 +68,11 @@ export class Bridge {
       status: frame => { if (current()) this.onStatus(watcher, frame); },
       event: raw => {
         if (!current() || this.status.state !== 'ready') return;
+        if (raw.roomInfo) {
+          const info = { ...this.status.roomInfo, ...raw.roomInfo };
+          if (Object.entries(raw.roomInfo).some(([key,value])=>this.status.roomInfo?.[key] !== value)) this.update({roomInfo:info});
+          return;
+        }
         if (!this.status.roomId && typeof raw.roomId === 'string' && /^\d{13,24}$/.test(raw.roomId)) {
           this.update({ roomId: raw.roomId, lastError: null });
         }
@@ -92,7 +97,7 @@ export class Bridge {
       if (this.status.state === 'ready') return;
       watcher.retryMs = this.retryMs;
       const sessionId = randomUUID();
-      this.update({ state: 'ready', sessionId, lastError: null, anchorName: frame.live_name || null });
+      this.update({ state: 'ready', sessionId, roomInfo:{}, lastError: null, anchorName: frame.live_name || null });
       this.provider.room(watcher.lookupId).then(room => {
         if (this.watcher !== watcher || this.status.sessionId !== sessionId || !room) return;
         if (typeof room.room_id === 'string' && room.room_id) this.update({ roomId: room.room_id, lastError: null });

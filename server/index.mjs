@@ -1,3 +1,4 @@
+import { decisionRoutes } from './decisions.mjs';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -8,7 +9,7 @@ import { DouyinLiveProvider, parseTarget } from './providers/douyin-live.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const frontend = new Set(['index.html', 'style.css', 'app.js', 'audience.js', 'interaction.js', 'recorder.js', '使用说明.txt']);
 
-export function createApp(bridge) {
+export function createApp(bridge, options) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -25,7 +26,9 @@ export function createApp(bridge) {
     }
     res.set('Cache-Control', 'no-store');
     next();
-  }, express.json({ limit: '16kb' }));
+  });
+  app.use('/api/v1/decide', express.json({ limit: '1mb' }));
+  app.use('/api/v1', express.json({ limit: '16kb' }));
 
   app.post('/api/v1/targets/resolve', async (req, res) => {
     const target = parseTarget(req.body?.kind, req.body?.value);
@@ -87,6 +90,7 @@ export function createApp(bridge) {
     });
   }
 
+  decisionRoutes(app, options);
   app.use('/api/v1', (_req, res) => error(res, 404, 'not_found', '接口不存在'));
   app.get('/', (_req, res) => res.sendFile('index.html', { root }));
   app.get('/assets/fans/:name', (req, res, next) => {

@@ -131,3 +131,13 @@ test('同一绑定两场开关播、获取长房间 ID、断线自动重连', as
   await endpoint('/live/disconnect', {});
   assert.equal(bridge.status.state, 'idle');
 });
+
+test('分享、表情、礼物连击与房间动态分别映射', () => {
+  assert.equal(decodeMessage({method:'WebcastSocialMessage',shareType:1,shareTarget:'chat'}).type,'share');
+  assert.equal(decodeMessage({method:'WebcastSocialMessage',action:'1'}).type,'follow');
+  assert.equal(decodeMessage({method:'WebcastEmojiChatMessage',defaultContent:'你好'}).data.text,'你好');
+  assert.equal(decodeMessage({method:'WebcastEmojiChatMessage'}).diagnostic,'emoji');
+  assert.equal(decodeMessage({method:'WebcastFansclubMessage'}).diagnostic,'fansclub');
+  assert.equal(decodeMessage({method:'WebcastGiftMessage',groupId:'123'}).data.groupId,'123');
+  assert.deepEqual(decodeMessage({method:'WebcastRoomUserSeqMessage',total:8}).roomInfo,{online:'8'});
+});

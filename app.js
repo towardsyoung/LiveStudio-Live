@@ -23,7 +23,9 @@ const paths = {
   check: 'm4 12 5 5L20 6',
   sun: 'M12 3v2 M12 19v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M3 12h2 M19 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
   moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
-  upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M17 8l-5-5-5 5 M12 3v12'
+  upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M17 8l-5-5-5 5 M12 3v12',
+  share: 'M14 3l9 8-9 8v-5C8 14 4 16 1 21c1-9 5-13 13-13z',
+  radio: 'M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0z M8.5 15.5a5 5 0 0 1 0-7 M15.5 8.5a5 5 0 0 1 0 7 M5.7 18.3a9 9 0 0 1 0-12.6 M18.3 5.7a9 9 0 0 1 0 12.6'
 };
 
 function icon(name) {
@@ -46,6 +48,7 @@ const clipMeta = new Map(names.map(name => [name, { builtin: true, duration: nul
 
 const defaultConfig = {
   idle: names.slice(0, 2),
+  pools: {}, lines: {}, cooldowns:{join:10}, gift: '', share: '', likeThreshold: 10, gifts: {},
   join: names[2],
   follow: names[3],
   like: '',
@@ -129,7 +132,11 @@ let monitorMuted = true, monitorGain = null;
 let outputWindow = null;
 let logFilter = 'all';
 let playbackOwner = false, activeJob = null, activeJobStarted = false;
-let lastWelcomeAt = 0, liveArmedSession = null, lastCanvasFrameAt = null, outputCanvas = null;
+const lastLivePlay = new Map();
+function cooling(type, now) {
+  return now - (lastLivePlay.get(type) || 0) < (config.cooldowns[type] || 0) * 1000;
+}
+let liveArmedSession = null, lastCanvasFrameAt = null, outputCanvas = null;
 
 function playbackResult(job, result) {
   if (job) window.dispatchEvent(new CustomEvent('studio-playback-result', {
@@ -234,8 +241,9 @@ function next() {
     const candidate = queue.shift();
     if (candidate.expiresAt && candidate.expiresAt <= Date.now()) playbackResult(candidate, 'expired');
     else if (candidate.source === 'live' && candidate.sessionId !== liveArmedSession) playbackResult(candidate, 'session_cleared');
+    else if (candidate.pool && !(candidate.clipName = chooseClip(candidate.key,candidate.pool))) playbackResult(candidate, 'media_error');
     else if (!clips.has(candidate.clipName) || failed.has(candidate.clipName)) playbackResult(candidate, 'media_error');
-    else if (candidate.source === 'live' && candidate.type === 'join' && Date.now() - lastWelcomeAt < 10000) playbackResult(candidate, 'rate_limited');
+    else if (candidate.source === 'live' && cooling(candidate.type,Date.now())) playbackResult(candidate, 'rate_limited');
     else {
       activeJob = candidate;
       job = candidate.clipName;
@@ -274,7 +282,8 @@ video.onended = () => {
 video.addEventListener('playing', () => {
   if (!activeJob || activeJobStarted) return;
   activeJobStarted = true;
-  if (activeJob.source === 'live' && activeJob.type === 'join') lastWelcomeAt = Date.now();
+  if (activeJob.pool) lastClipByRule.set(activeJob.key,activeJob.clipName);
+  if (activeJob.source === 'live') lastLivePlay.set(activeJob.type,Date.now());
   playbackResult(activeJob, 'playing');
 });
 video.addEventListener('timeupdate', updateProgress);
@@ -288,7 +297,8 @@ video.onerror = () => {
   if (active) {
     failed.add(active);
     log('素材无法播放', active);
-    playbackResult(activeJob, 'media_error');
+    if (activeJob?.pool && !activeJobStarted && chooseClip(activeJob.key,activeJob.pool)) queue.unshift(activeJob);
+    else playbackResult(activeJob, 'media_error');
     next();
   }
 };
@@ -461,13 +471,26 @@ const words = s => s.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean);
 const aliases = ['小橘', '山山', '小林', '阿宁', '晚风'];
 let serial = 0;
 
-function matchInteraction(type, msg = '') {
+const lastClipByRule = new Map();
+function poolFor(first, extra = []) {
+  return [...new Set([first, ...extra].filter(Boolean))];
+}
+function chooseClip(key, pool) {
+  const start = pool.indexOf(lastClipByRule.get(key)) + 1;
+  for (let i = 0; i < pool.length; i++) {
+    const name = pool[(start + i) % pool.length];
+    if (clips.has(name) && !failed.has(name)) return name;
+  }
+  return '';
+}
+function matchInteraction(type, msg = '', rule, giftId) {
   const normalized = normalize(msg);
-  const rule = type === 'chat'
-    ? config.comments.find(r => r.clip && words(r.words).some(w => normalize(w) && normalized.includes(normalize(w))))
-    : null;
-  const clipName = type === 'chat' ? rule?.clip : config[type];
-  return { clipName: clipName || '', rule: rule?.words || (clipName ? type : '') };
+  if (type === 'chat' && !rule) rule = config.comments.find(r =>
+    words(r.words).some(w => normalize(w) && normalized.includes(normalize(w))) && poolFor(r.clip,r.extra).length);
+  const giftPool = type === 'gift' && giftId && Object.hasOwn(config.gifts,giftId) && config.gifts[giftId];
+  const key = rule || (giftPool ? 'gift:' + giftId : type);
+  const pool = giftPool || (type === 'chat' ? poolFor(rule?.clip,rule?.extra) : poolFor(config[type],config.pools[type]));
+  return { key, pool, clipName:chooseClip(key,pool) || pool[0] || '', rule:rule?.words || (pool.length ? type : '') };
 }
 
 function enqueueInteraction(event, source, match) {
@@ -483,12 +506,13 @@ function enqueueInteraction(event, source, match) {
     expiresAt = interactionExpiry(event, now);
     if (expiresAt <= now) return 'expired';
     removeQueued(job => job.expiresAt && job.expiresAt <= now, 'expired');
-    if (event.type === 'join' && (now - lastWelcomeAt < 10000 || queue.some(job => job.source === 'live' && job.type === 'join') ||
+    if (cooling(event.type,now)) return 'rate_limited';
+    if (event.type === 'join' && (queue.some(job => job.source === 'live' && job.type === 'join') ||
         (activeJob?.source === 'live' && activeJob.type === 'join' && !activeJobStarted))) return 'rate_limited';
     if (queue.filter(job => job.source === 'live').length >= 3) return 'queue_full';
   }
   const job = {
-    jobId: 'job-' + (++jobSerial), clipName, source, eventId: event.eventId,
+    jobId: 'job-' + (++jobSerial), clipName, pool:match.pool, key:match.key, source, eventId: event.eventId,
     sessionId: event.sessionId, type: event.type, queuedAt: now, expiresAt
   };
   queue.push(job);
@@ -512,6 +536,7 @@ function dispatch(type, msg = '') {
     join: ['进入了直播间', '观众进场', 'enter'],
     follow: ['关注了主播', '关注主播', 'userplus'],
     like: ['点了赞', '观众点赞', 'heart'],
+    gift: ['送出礼物','礼物','heart'], share: ['分享了直播间','分享','share'],
     chat: [msg, '观众弹幕', 'chat']
   }[type];
 
@@ -592,15 +617,30 @@ function presets() {
   });
 }
 
-/* ---------- Audience View Expand & Keyboard Shortcuts ---------- */
+/* ---------- Simulated Livestream Overlay & Audience View ---------- */
+function setSimulated(on) {
+  $('room').classList.toggle('is-simulated', on);
+  const btn = $('toggle-sim');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(on));
+    btn.title = on ? '隐藏直播间模拟画面，恢复原始视频' : '展示直播间模拟画面';
+  }
+}
+
+$('toggle-sim').onclick = () => setSimulated(!$('room').classList.contains('is-simulated'));
+
 function expand(open) {
   $('stage').classList.toggle('expanded', open);
   document.body.style.overflow = open ? 'hidden' : '';
-  if (open) $('leave-view').focus();
-  else $('viewer').focus();
+  if (open) {
+    const simulated = $('room').classList.contains('is-simulated');
+    $(simulated ? 'leave-view' : 'exit-view').focus();
+  } else {
+    $('enlarge').focus();
+  }
 }
 
-$('enlarge').onclick = $('viewer').onclick = () => expand(true);
+$('enlarge').onclick = () => expand(true);
 $('exit-view').onclick = () => expand(false);
 
 document.addEventListener('keydown', e => {
@@ -620,18 +660,44 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- Helpers for Rules & Media ---------- */
-function picker(value, set, label) {
-  const s = el('select');
-  s.setAttribute('aria-label', label + '关联视频');
-  s.add(new Option('仅显示互动（不插播视频）', ''));
-  for (const n of clips.keys()) s.add(new Option(n, n));
-  s.value = clips.has(value) ? value : '';
-  s.onchange = () => {
-    set(s.value);
-    save();
-    presets();
-  };
-  return s;
+function splitClipLabel(name) {
+  const match = name.match(/^(.+?)（([^）]+)）$/);
+  return match ? { title: match[1], sub: match[2] } : { title: name, sub: '' };
+}
+
+function poolEditor(first, extra, update) {
+  const box = el('details', 'pool-disclosure');
+  const selected = poolFor(first, extra);
+  const summary = el('summary', 'pool-summary');
+  const titleEl = el('span', 'pool-summary-title', '切片池');
+  const countEl = el('span', 'pool-summary-count', selected.length + ' 段');
+  summary.append(titleEl, countEl);
+  box.append(summary);
+
+  const grid = el('div', 'pool-grid');
+  for (const name of new Set([...selected, ...clips.keys()])) {
+    const label = el('label', 'pool-option');
+    const check = el('input');
+    check.type = 'checkbox';
+    check.checked = selected.includes(name);
+    check.onchange = () => {
+      if (check.checked) selected.push(name);
+      else selected.splice(selected.indexOf(name), 1);
+      update([...selected]);
+      countEl.textContent = selected.length + ' 段';
+      save();
+      presets();
+    };
+    const info = el('span', 'pool-option-text');
+    const parts = splitClipLabel(name);
+    info.append(el('strong', '', parts.title));
+    const subText = [parts.sub, config.lines[name]].filter(Boolean).join(' · ');
+    if (subText) info.append(el('small', '', subText));
+    label.append(check, makeThumb(name, 'pool-thumb'), info);
+    grid.append(label);
+  }
+  box.append(grid);
+  return box;
 }
 
 function makeThumb(name, cls) {
@@ -653,10 +719,11 @@ function makeThumb(name, cls) {
 function getClipRefs(name) {
   const refs = [];
   if (config.idle.includes(name)) refs.push('待机轮播');
-  if (config.join === name) refs.push('观众进场');
-  if (config.follow === name) refs.push('关注主播');
-  if (config.like === name) refs.push('观众点赞');
-  const dmCount = config.comments.filter(r => r.clip === name).length;
+  for(const [key,title] of Object.entries({join:'观众进场',follow:'关注主播',like:'观众点赞',gift:'礼物',share:'分享'})){
+    if(poolFor(config[key],config.pools[key]).includes(name)) refs.push(title);
+  }
+  if(Object.values(config.gifts).some(pool=>pool.includes(name))) refs.push('专属礼物');
+  const dmCount = config.comments.filter(r => poolFor(r.clip,r.extra).includes(name)).length;
   if (dmCount) refs.push('弹幕规则 ×' + dmCount);
   return refs;
 }
@@ -677,20 +744,28 @@ function downloadLocal(href, name) {
   link.remove();
 }
 
+function cleanPools(value) {
+  return Object.fromEntries(Object.entries(value || {}).filter(([,v])=>Array.isArray(v) && v.every(n=>typeof n==='string')));
+}
 function ruleConfig(value) {
   if (!value || !Array.isArray(value.idle) || !value.idle.length || !Array.isArray(value.comments)) return null;
   const isText = item => typeof item === 'string';
   if (!value.idle.every(isText) || ![value.join, value.follow, value.like].every(isText) ||
       !value.comments.every(rule => isText(rule?.words) && isText(rule?.clip))) return null;
   return {
+    cooldowns: {join:10,...Object.fromEntries(Object.entries(value.cooldowns || {}).filter(([,n])=>Number.isFinite(n) && n>=0))},
+    pools: cleanPools(value.pools), gifts: cleanPools(value.gifts),
+    lines: Object.fromEntries(Object.entries(value.lines || {}).filter(([,v])=>typeof v==='string')),
+    likeThreshold: Math.max(1, Math.floor(Number(value.likeThreshold)||10)),
+    gift: typeof value.gift==='string'?value.gift:'', share:typeof value.share==='string'?value.share:'',
     idle: [...new Set(value.idle)], join: value.join, follow: value.follow, like: value.like,
-    comments: value.comments.map(({ words, clip }) => ({ words, clip }))
+    comments: value.comments.map(({ words, clip, extra, intent }) => ({ words, clip, extra:Array.isArray(extra)?extra.filter(isText):[], intent:isText(intent)?intent:'' }))
   };
 }
 
 function showMissingRules() {
   const missing = [ ...new Set([ ...config.idle, config.join, config.follow, config.like,
-    ...config.comments.map(rule => rule.clip) ].filter(name => name && !clips.has(name))) ];
+    config.share,config.gift,...Object.values(config.gifts).flat(),...Object.values(config.pools).flat(),...config.comments.flatMap(rule => poolFor(rule.clip,rule.extra)) ].filter(name => name && !clips.has(name))) ];
   if (missing.length) toast('尚未找到素材：' + missing.join('、'), 'warn');
   else toast('规则引用的素材已齐全');
 }
@@ -744,7 +819,17 @@ function rules() {
   const header = el('div', 'view-header');
   const headerText = el('div');
   headerText.append(el('h1', '', '互动规则配置'), el('p', '', '配置待机轮播素材池，以及观众进场、关注、点赞与弹幕关键词的视频响应。'));
-  header.append(headerText, ruleTransfer());
+  const recall = el('button', 'btn-secondary', '待补充问法');
+  recall.type = 'button';
+  recall.onclick = () => {
+    switchTab('interaction');
+    $('miss-refresh').click();
+    requestAnimationFrame(() => $('miss-refresh').scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  };
+  const headerActions = ruleTransfer();
+  headerActions.classList.add('view-actions');
+  headerActions.prepend(recall);
+  header.append(headerText, headerActions);
 
   // 1. Idle Pool Card
   const idleCard = el('section', 'settings-card');
@@ -771,7 +856,11 @@ function rules() {
       save();
       if (!response && !config.idle.includes(active)) next();
     };
-    label.append(cb, makeThumb(n, 'idle-thumb'), el('span', 'idle-option-name', n));
+    const parts = splitClipLabel(n);
+    const nameWrap = el('span', 'idle-option-text');
+    nameWrap.append(el('strong', 'idle-option-name', parts.title));
+    if (parts.sub) nameWrap.append(el('small', 'idle-option-sub', parts.sub));
+    label.append(cb, makeThumb(n, 'idle-thumb'), nameWrap);
     idleGrid.append(label);
   }
   idleCard.append(idleHead, idleGrid);
@@ -780,25 +869,26 @@ function rules() {
   const eventCard = el('section', 'settings-card');
   const eventHead = el('div', 'settings-card-head');
   const eventTitleWrap = el('div');
-  eventTitleWrap.append(el('h2', '', '基础观众互动响应'), el('p', '', '在工作台触发快捷互动时，自动将对应视频加入响应队列。'));
+  eventTitleWrap.append(el('h2', '', '基础观众互动响应'), el('p', '', '在工作台触发快捷互动或连接直播间时，按配置的切片池与冷却策略自动插播。'));
   eventHead.append(eventTitleWrap);
 
   const eventGrid = el('div', 'event-grid');
   const eventMeta = [
     { key: 'join', title: '观众进场', desc: '新观众进入直播间', tile: 'mint', iconName: 'enter' },
     { key: 'follow', title: '关注主播', desc: '观众点击关注按钮', tile: 'rose', iconName: 'userplus' },
-    { key: 'like', title: '观众点赞', desc: '观众发送点赞互动', tile: 'amber', iconName: 'heart' }
+    { key: 'like', title: '观众点赞', desc: '观众发送点赞互动', tile: 'amber', iconName: 'heart' },
+    { key: 'gift', title: '礼物感谢', desc: '按礼物事件响应', tile: 'rose', iconName: 'heart' },
+    { key: 'share', title: '分享直播间', desc: '已识别的分享动作', tile: 'mint', iconName: 'share' }
   ];
   for (const item of eventMeta) {
     const card = el('div', 'event-card');
     const top = el('div', 'event-card-top');
     const tile = el('span', 'tile ' + item.tile);
     tile.innerHTML = icon(item.iconName);
-    const metaText = el('div');
+    const metaText = el('div', 'event-card-title');
     metaText.append(el('strong', '', item.title), el('small', '', item.desc));
-    const testBtn = el('button', 'btn-secondary', '试触发');
+    const testBtn = el('button', 'btn-secondary btn-sm', '试触发');
     testBtn.type = 'button';
-    testBtn.style.marginLeft = 'auto';
     testBtn.onclick = () => {
       const triggered = dispatch(item.key);
       toast(triggered ? '已加入队列：' + triggered : '已触发「' + item.title + '」（仅画面互动）');
@@ -806,16 +896,65 @@ function rules() {
     top.append(tile, metaText, testBtn);
 
     const ctrl = el('div', 'event-card-controls');
-    let thumb = makeThumb(config[item.key], 'rule-mini-thumb');
-    thumb.hidden = !config[item.key];
-    const sel = picker(config[item.key], v => {
-      config[item.key] = v;
-      const nextThumb = makeThumb(v, 'rule-mini-thumb');
-      nextThumb.hidden = !v;
-      thumb.replaceWith(nextThumb);
-      thumb = nextThumb;
-    }, item.title);
-    ctrl.append(thumb, sel);
+    const paramsRow = el('div', 'event-params-row');
+    const cooldownField = el('label', 'inline-field');
+    const cooldown = el('input');
+    cooldown.type = 'number';
+    cooldown.min = 0;
+    cooldown.value = config.cooldowns[item.key] || 0;
+    cooldown.onchange = () => { config.cooldowns[item.key] = Math.max(0, Number(cooldown.value) || 0); save(); };
+    cooldownField.append(el('span', '', '冷却（秒）'), cooldown);
+    paramsRow.append(cooldownField);
+
+    if (item.key === 'like') {
+      const countField = el('label', 'inline-field');
+      const count = el('input');
+      count.type = 'number';
+      count.min = 1;
+      count.value = config.likeThreshold;
+      count.onchange = () => {
+        config.likeThreshold = Math.max(1, Math.floor(Number(count.value) || 10));
+        count.value = config.likeThreshold;
+        save();
+      };
+      countField.append(el('span', '', '累计点赞数'), count);
+      paramsRow.append(countField);
+    }
+
+    ctrl.append(
+      paramsRow,
+      poolEditor(config[item.key], config.pools[item.key], pool => {
+        config[item.key] = pool[0] || '';
+        config.pools[item.key] = pool.slice(1);
+      })
+    );
+
+    if (item.key === 'gift') {
+      const giftBox = el('div', 'gift-pool-box');
+      const giftRow = el('div', 'gift-pool-row');
+      const id = el('input');
+      id.placeholder = '输入礼物 ID，配置专属切片池';
+      id.setAttribute('aria-label', '礼物 ID');
+      const edit = el('button', 'btn-secondary btn-sm', '配置专属池');
+      edit.type = 'button';
+      const slot = el('div', 'gift-pool-slot');
+      edit.onclick = () => {
+        const key = id.value.trim();
+        if (!/^\d+$/.test(key)) {
+          toast('请输入纯数字礼物 ID', 'warn');
+          id.focus();
+          return;
+        }
+        slot.replaceChildren(poolEditor('', config.gifts[key], pool => {
+          if (pool.length) config.gifts[key] = pool;
+          else delete config.gifts[key];
+        }));
+      };
+      giftRow.append(id, edit);
+      giftBox.append(giftRow, slot);
+      ctrl.append(giftBox);
+    }
+
     card.append(top, ctrl);
     eventGrid.append(card);
   }
@@ -867,19 +1006,15 @@ function rules() {
     kwCol.append(input, tagBox);
 
     const clipCol = el('div', 'rule-clip-col');
-    let miniThumb = makeThumb(r.clip, 'rule-mini-thumb');
-    miniThumb.hidden = !r.clip;
-    const sel = picker(r.clip, v => {
-      r.clip = v;
-      const nextThumb = makeThumb(v, 'rule-mini-thumb');
-      nextThumb.hidden = !v;
-      miniThumb.replaceWith(nextThumb);
-      miniThumb = nextThumb;
-    }, '弹幕 ' + (i + 1));
-    clipCol.append(miniThumb, sel);
+    const intent = el('input');
+    intent.placeholder = '回应意图与适用场景（供语义模型参考）';
+    intent.setAttribute('aria-label', '规则 ' + (i + 1) + ' 回应意图与适用场景');
+    intent.value = r.intent || '';
+    intent.onchange = () => { r.intent = intent.value; save(); };
+    clipCol.append(intent, poolEditor(r.clip, r.extra, pool => { r.clip = pool[0] || ''; r.extra = pool.slice(1); }));
 
     const actCol = el('div', 'rule-actions-col');
-    const testBtn = el('button', 'btn-secondary', '测试');
+    const testBtn = el('button', 'btn-secondary btn-sm', '测试');
     testBtn.type = 'button';
     testBtn.onclick = () => {
       const firstWord = words(r.words)[0];
@@ -913,7 +1048,37 @@ function rules() {
   }
 
   dmCard.append(dmHead, list);
-  box.replaceChildren(header, idleCard, eventCard, dmCard);
+
+  // 4. Clip Scripts Card
+  const scriptsCard = el('section', 'settings-card');
+  const scripts = el('details', 'scripts-disclosure');
+  const scriptsSummary = el('summary', 'scripts-summary');
+  const scriptsTitle = el('div', 'scripts-summary-text');
+  scriptsTitle.append(
+    el('strong', '', '素材台词'),
+    el('small', '', '填写各切片中的实际对白，供语义匹配模型结合台词判断命中（也可在素材库直接填写）')
+  );
+  scriptsSummary.append(scriptsTitle, el('span', 'count-chip', '共 ' + clips.size + ' 段'));
+  const scriptsGrid = el('div', 'scripts-grid');
+  for (const name of clips.keys()) {
+    const item = el('label', 'script-row');
+    const meta = el('div', 'script-clip-meta');
+    const parts = splitClipLabel(name);
+    const metaText = el('span', 'script-clip-name');
+    metaText.append(el('strong', '', parts.title));
+    if (parts.sub) metaText.append(el('small', '', parts.sub));
+    meta.append(makeThumb(name, 'pool-thumb'), metaText);
+    const input = el('input');
+    input.placeholder = '补充切片中的实际台词';
+    input.value = config.lines[name] || '';
+    input.onchange = () => { config.lines[name] = input.value; save(); };
+    item.append(meta, input);
+    scriptsGrid.append(item);
+  }
+  scripts.append(scriptsSummary, scriptsGrid);
+  scriptsCard.append(scripts);
+
+  box.replaceChildren(header, idleCard, eventCard, dmCard, scriptsCard);
   if (!playbackOwner) {
     for (const control of box.querySelectorAll('.settings-card input, .settings-card select, .settings-card button')) {
       control.disabled = true;
@@ -1013,15 +1178,24 @@ async function deleteLocalClip(name) {
     failed.delete(name);
 
     // Clean up queue and rule references cleanly
-    removeQueued(job => job.clipName === name, 'media_error');
+    removeQueued(job => job.clipName === name && !job.pool?.some(n=>n!==name && clips.has(n)), 'media_error');
     config.idle = config.idle.filter(x => x !== name);
     if (!config.idle.length && clips.size) {
       config.idle = [clips.keys().next().value];
     }
-    for (const key of ['join', 'follow', 'like']) {
-      if (config[key] === name) config[key] = '';
+    for (const key of ['join','follow','like','gift','share']) {
+      const pool=poolFor(config[key],config.pools[key]).filter(n=>n!==name);
+      config[key]=pool[0] || '';config.pools[key]=pool.slice(1);
     }
-    config.comments.forEach(r => { if (r.clip === name) r.clip = ''; });
+    for(const [id,pool] of Object.entries(config.gifts)){
+      config.gifts[id]=pool.filter(n=>n!==name);
+      if(!config.gifts[id].length) delete config.gifts[id];
+    }
+    delete config.lines[name];
+    for(const rule of config.comments){
+      const pool=poolFor(rule.clip,rule.extra).filter(n=>n!==name);
+      rule.clip=pool[0] || '';rule.extra=pool.slice(1);
+    }
     save();
     presets();
 
@@ -1112,13 +1286,17 @@ function media() {
   header.append(titleWrap, importBtn, fileInput);
 
   const dropzone = el('div', 'dropzone');
+  const dzMain = el('div', 'dropzone-main');
+  const dzIcon = el('span', 'dropzone-icon');
+  dzIcon.innerHTML = icon('upload');
   const dzInfo = el('div', 'dropzone-info');
   dzInfo.append(el('strong', '', '拖拽视频文件到这里导入'), el('p', '', '支持 9:16 竖屏 MP4 / WebM / MOV，导入后可在互动规则中绑定。'));
+  dzMain.append(dzIcon, dzInfo);
   const dzBtn = el('button', 'btn-secondary', '选择文件');
   dzBtn.type = 'button';
   dzBtn.disabled = !playbackOwner;
   dzBtn.onclick = () => fileInput.click();
-  dropzone.append(dzInfo, dzBtn);
+  dropzone.append(dzMain, dzBtn);
 
   dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('is-dragover'); });
   dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
@@ -1204,7 +1382,13 @@ function media() {
       foot.append(el('span', 'section-tip', '预置素材'));
     }
 
-    body.append(titleRow, refBox, foot);
+    const transcript = el('input', 'media-script-input');
+    transcript.disabled = !playbackOwner;
+    transcript.placeholder = '补充素材台词（供语义匹配参考）';
+    transcript.setAttribute('aria-label', name + '素材台词');
+    transcript.value = config.lines[name] || '';
+    transcript.onchange = () => { config.lines[name] = transcript.value; save(); };
+    body.append(titleRow, refBox, transcript, foot);
     card.append(thumbBtn, body);
     grid.append(card);
   }
@@ -1223,7 +1407,7 @@ function switchTab(tab) {
   for (const key of ['studio', 'rules', 'media', 'interaction']) {
     $(key).hidden = key !== tab;
   }
-  $('viewer').hidden = tab !== 'studio';
+  window.scrollTo(0, 0);
   if (tab === 'rules') rules();
   if (tab === 'media') media();
   if (tab === 'interaction') window.dispatchEvent(new Event('studio-interaction-visible'));

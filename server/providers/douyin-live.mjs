@@ -22,23 +22,41 @@ export function decodeMessage(frame) {
   let type;
   let data;
   switch (frame?.method) {
+    case 'WebcastRoomUserSeqMessage':
+      return frame.total != null ? {roomInfo:{online:String(frame.total).slice(0,24)}} : null;
+    case 'WebcastRoomStatsMessage':
+      return frame.displayShort ? {roomInfo:{summary:String(frame.displayShort).slice(0,120)}} : null;
+    case 'WebcastRoomRankMessage':
+      return Array.isArray(frame.ranks) ? {roomInfo:{rankEntries:frame.ranks.length}} : null;
+    case 'WebcastControlMessage':
+      return frame.action != null ? {roomInfo:{control:String(frame.tips || frame.action).slice(0,120)}} : null;
     case 'WebcastChatMessage':
       type = 'chat';
       data = { text: frame.content };
       break;
+    case 'WebcastEmojiChatMessage':
+      if (!frame.defaultContent && !frame.content) return {diagnostic:'emoji'};
+      type='chat';
+      data={text:frame.defaultContent || frame.content};
+      break;
+    case 'WebcastFansclubMessage':
+      return {diagnostic:'fansclub'};
     case 'WebcastLikeMessage':
       type = 'like';
       data = { count: frame.count };
       break;
     case 'WebcastGiftMessage':
       type = 'gift';
-      data = { count: frame.repeatCount ?? frame.comboCount ?? frame.groupCount, giftId: frame.giftId ?? frame.gift?.id, name: frame.gift?.name };
+      data = { count: frame.repeatCount ?? frame.comboCount ?? frame.groupCount, giftId: frame.giftId ?? frame.gift?.id, groupId: frame.groupId, name: frame.gift?.name };
       break;
     case 'WebcastMemberMessage':
       if (![1, '1', 'ENTER', 'MEMBER_ACTION_ENTER'].includes(frame.action)) return { diagnostic: 'unknown_join_action' };
       type = 'join';
       break;
     case 'WebcastSocialMessage':
+      if (['SHARE','SOCIAL_ACTION_SHARE'].includes(frame.action) || (Number(frame.shareType)>0 && typeof frame.shareTarget==='string' && frame.shareTarget.trim())) {
+        type='share'; break;
+      }
       if (![1, '1', 'FOLLOW', 'SOCIAL_ACTION_FOLLOW'].includes(frame.action)) return { diagnostic: 'unknown_social_action' };
       type = 'follow';
       break;
