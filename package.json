@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node server/index.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "live": "node scripts/start-live.mjs"
   },
   "dependencies": {
     "express": "^5.1.0",

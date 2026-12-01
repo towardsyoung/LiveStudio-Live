@@ -7,3 +7,6 @@ node_modules/
 # Personal media and the legacy file-mode recording bundle.
 /*.mp4
 /assets/
+
+# Native douyinLive build cache
+/.livestudio-tools/

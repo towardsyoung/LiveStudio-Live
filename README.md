@@ -1,6 +1,6 @@
 # LiveStudio Live
 
-LiveStudio 是一个在 Mac 上运行的**直播互动工作台和 9:16 素材插播工具**。用 Chrome 导入视频、设定互动规则，再把干净的竖屏窗口交给抖音直播伴侣采集。你也可以先离线模拟观众进场、关注和弹幕，检查规则会触发哪段素材。
+LiveStudio 是一个在桌面 Chrome 中使用的**直播互动工作台和 9:16 素材插播工具**。用 Chrome 导入视频、设定互动规则，再把干净的竖屏窗口交给抖音直播伴侣采集。你也可以先离线模拟观众进场、关注和弹幕，检查规则会触发哪段素材。
 
 **LiveStudio 负责互动事件和素材调度。直播伴侣负责预览、音频采集和推流，开播也由你在伴侣里操作。** 可以用 OBS 做本地验收或作为画面中转。
 
@@ -49,7 +49,14 @@ LiveStudio 是一个在 Mac 上运行的**直播互动工作台和 9:16 素材�
 
 ## 安装并试播
 
-需要 **Node.js 22+** 和桌面 Chrome。只做本地模拟时，Docker、抖音账号和直播伴侣都可以稍后再配置。
+需要 **Node.js 22+** 和桌面 Chrome。下面的工作台命令在 macOS 和 Windows 上通用。Windows 可在命令提示符（cmd）中运行。
+
+| 你要运行的功能 | macOS | Windows |
+| --- | --- | --- |
+| 本地工作台、模拟互动、竖屏输出 | `npm ci` 后运行 `npm start` | 同左 |
+| 工作台和真实弹幕采集 | 双击 `启动 LiveStudio.command` 或运行 `npm run live` | 启动上游 Windows 采集器，再运行工作台，见下文 |
+
+macOS 已做本机验证。Windows 路径已核对代码和上游发行包，尚未做 Windows 真机开播验收。
 
 ```bash
 git clone https://github.com/towardsyoung/LiveStudio-Live.git
@@ -70,9 +77,9 @@ npm start
 
 ### 1. 准备账号和画面
 
-需要有抖音开播权限的账号、Mac 版直播伴侣（macOS 13 或以上）和你有权使用的素材。用真人或实时驱动虚拟形象承担主要内容，把 LiveStudio 作为互动插播来源。开播前核对平台规范。 [Mac 版直播伴侣](https://streamingtool.douyin.com/docs/8uxkey2t_mac) · [抖音录播挂机治理公告](https://trust.douyin.com/article/2781758768696590?channel=safety&enter_from=channel_page)
+需要有抖音开播权限的账号、与你系统对应的桌面版直播伴侣和你有权使用的素材。用真人或实时驱动虚拟形象承担主要内容，把 LiveStudio 作为互动插播来源。开播前核对平台规范。 [Mac 版直播伴侣](https://streamingtool.douyin.com/docs/8uxkey2t_mac) · [抖音录播挂机治理公告](https://trust.douyin.com/article/2781758768696590?channel=safety&enter_from=channel_page)
 
-1. 保持 LiveStudio 的工作台和「竖屏输出」窗打开。在直播伴侣里选择竖屏，添加「程序窗口」并选择 **LiveStudio · 竖屏输出**。按客户端提示检查 macOS 屏幕及系统音频录制权限。裁掉浏览器边框和留边，再把画面放到你的插播场景。
+1. 保持 LiveStudio 的工作台和「竖屏输出」窗打开。在直播伴侣里选择竖屏，添加「程序窗口」或「窗口捕获」并选择 **LiveStudio · 竖屏输出**。按客户端提示检查 macOS 屏幕及系统音频录制权限。裁掉浏览器边框和留边，再把画面放到你的插播场景。
 2. 用 Chrome 的应用音频或系统音频通道收取素材原声，具体选项以客户端为准。检查工作台扬声器和 Chrome 标签是否静音。短测时暂时静音麦克风和其他声音，避免把麦克风收到的回声当成素材音频。随仓库提供的「欢迎（3 秒）」含合成测试音，可以用来观察音量条。
 3. 开播前先做一段伴侣**本地录像**。在 LiveStudio 模拟进场，确认伴侣预览能从待机画面切到欢迎素材，再回放录像核对是否同时录到声音。程序窗口重开后，检查伴侣是否需要重新选择目标窗口。
 
@@ -80,12 +87,36 @@ npm start
 
 真实互动使用独立运行的社区项目 douyinLive。它接收抖音网页端事件，实际可用性取决于上游协议、账号与房间。只连接自有或获授权的房间。 [douyinLive v2.3.2](https://github.com/jwwsjlm/douyinLive/releases/tag/v2.3.2)
 
-启动 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，另开一个终端运行：
+**macOS 一键启动**
+
+双击项目里的「启动 LiveStudio.command」，或在项目目录运行：
 
 ```bash
-docker run --rm --name livestudio-douyinlive \
-  -p 127.0.0.1:1088:1088 ghcr.io/jwwsjlm/douyinlive:v2.3.2
+npm run live
 ```
+
+首次需要在系统上装好 Node.js 22+ 和 Go，并能联网下载依赖。脚本会自动安装缺少的 Node.js 依赖，下载并校验固定版本的 Go 源码，再编译一个只监听本机的原生采集器。编好的程序缓存在项目的 `.livestudio-tools/`，之后启动会直接复用。脚本同时启动采集器和工作台并打开 Chrome，在终端按 `Ctrl+C` 同时停止。 [安装 Go](https://go.dev/dl/)
+
+如果 8000 端口已由旧工作台占用，先在它的终端按 `Ctrl+C` 停止，再运行一键启动，可以继续用同一个浏览器地址和已保存的绑定。也可以用 `LIVESTUDIO_PORT=8001 npm run live` 旁路测试，浏览器会为新端口使用独立存储。
+
+**Windows 启动采集器和工作台**
+
+1. 从上方 douyinLive v2.3.2 发布页下载对应的 Windows ZIP。Intel 或 AMD 电脑选 `windows-amd64`，ARM64 电脑选 `windows-arm64`。完整解压到项目下的 `.livestudio-tools/windows/`，确保该目录直接包含 `douyinLive.exe`。
+2. 在项目目录打开 PowerShell，运行下列命令。使用发行包无需安装 Go。采集器默认使用 1088 端口，工作台默认使用 8000 端口。两者使用同一个临时 API Key。
+
+```powershell
+npm.cmd ci
+if ($LASTEXITCODE -ne 0) { throw '安装工作台依赖失败' }
+$collectorDir = (Resolve-Path '.livestudio-tools/windows').Path
+$env:APP_API_KEY = [guid]::NewGuid().ToString('N')
+$env:DOUYINLIVE_API_KEY = $env:APP_API_KEY
+$collector = Start-Process -FilePath (Join-Path $collectorDir 'douyinLive.exe') -WorkingDirectory $collectorDir -PassThru
+try { npm.cmd start } finally { if (!$collector.HasExited) { $collector.Kill() } }
+```
+
+3. 在 Chrome 打开 [本机工作台](http://127.0.0.1:8000/)。结束时在 PowerShell 中按 `Ctrl+C`。上游 Windows 程序默认监听所有网络接口，仅本机使用时请保留 Windows 防火墙的入站限制。
+
+**绑定主播和验收互动**
 
 1. 在 LiveStudio「实时互动」填写抖音号，点击「识别」，核对昵称后确认绑定并开启「开播后自动连接」。若抖音号无法解析，开播后在网页打开自己的直播间，复制完整的 `https://live.douyin.com/…` 地址，用「直播链接」连接本场。
 2. 由你在直播伴侣点击开播。保留 LiveStudio 工作台，等待状态变为「已连接」。工作台会显示事件和可用的长房间 ID。
@@ -94,16 +125,25 @@ docker run --rm --name livestudio-douyinlive \
 
 采集器关停时，本地模拟和素材轮播仍可使用。真实互动属于实验性接入，本仓库不提供抖音官方互动接口授权。
 
+`npm start` 只启动工作台，适合本地模拟或手动接入采集器。也可以在另一个终端通过 Docker 启动采集器。
+
+```bash
+docker run --rm --name livestudio-douyinlive -p 127.0.0.1:1088:1088 ghcr.io/jwwsjlm/douyinlive:v2.3.2
+```
+
+
 ### OBS 备选
 
-在 OBS 将基础画布和输出分辨率设为 **720 × 1280**，添加 [macOS 屏幕采集](https://obsproject.com/kb/macos-screen-capture-source)，选择 Chrome 的 LiveStudio 输出窗口并裁边。用 [macOS 音频采集](https://obsproject.com/kb/macos-desktop-audio-capture-guide)单独收取 Chrome 应用音频或桌面声音。需要把 OBS 画面送入伴侣时，见[直播伴侣添加 OBS 虚拟摄像机](https://streamingtool.douyin.com/docs/guide_yr6qkl09)。虚拟摄像机只送画面，伴侣仍需配置音频源。
+在 OBS 将基础画布和输出分辨率设为 **720 × 1280**。Windows 添加「窗口捕获」并选择 LiveStudio 竖屏窗口，按需启用「捕获音频」或单独添加 Chrome 应用音频。[OBS Windows 应用音频指南](https://obsproject.com/kb/application-audio-capture-guide)
+
+macOS 添加 [macOS 屏幕采集](https://obsproject.com/kb/macos-screen-capture-source)，选择 Chrome 的 LiveStudio 输出窗口并裁边。用 [macOS 音频采集](https://obsproject.com/kb/macos-desktop-audio-capture-guide)单独收取 Chrome 应用音频或桌面声音。需要把 OBS 画面送入伴侣时，见[直播伴侣添加 OBS 虚拟摄像机](https://streamingtool.douyin.com/docs/guide_yr6qkl09)。虚拟摄像机只送画面，伴侣仍需配置音频源。
 
 ## 常见问题
 
 | 现象 | 处理方法 |
 | --- | --- |
 | 显示「观察模式」，视频停在 00:00 | 当前标签没有播放主控。在监视器点「在此播放」，或回到正在播放的工作台。 |
-| 识别提示采集服务不可用 | 确认 Docker 和采集器在运行，再访问 `http://127.0.0.1:1088/health`。同时检查工作台是否显示「本机服务在线」。 |
+| 识别提示采集服务不可用 | 使用 `npm run live` 的话，检查启动终端是否显示采集器和工作台已就绪。手动使用 Docker 时，访问 `http://127.0.0.1:1088/health` 检查采集器。 |
 | 识别到了主播但收不到进场 | 先测试弹幕看链路是否畅通。进场消息是否下发由上游和房间决定。工作台只能处理实际收到且可识别的事件。 |
 | 伴侣黑屏或卡在一帧 | 在「实时互动」查看播放进度和竖屏画布更新时间。如果 Chrome 仍在出帧，回伴侣检查窗口源、裁剪和预览，必要时重新选择窗口。 |
 | 录像有画面但没声音 | 看采集软件音量条是否随 Chrome 播放和暂停而变化，再回放录像。检查系统音频权限和音源选择。 |
@@ -119,6 +159,7 @@ docker run --rm --name livestudio-douyinlive \
 - `app.js` 管理素材、规则、播放队列和竖屏窗口。
 - `interaction.js` 管理主播绑定、实时事件与独立调试。
 - `server/` 提供本机页面、事件桥接和采集器适配。默认只监听 `127.0.0.1`。
+- `scripts/start-live.mjs` 负责原生采集器的准备、启动和退出清理。终端调试时可运行 `npm run live -- --no-open`，避免自动打开 Chrome。
 - `demo/` 提供公开演示素材。若本机存在同名原路径素材，HTTP 服务优先使用后者。
 - `npm test` 运行本机 HTTP、媒体读取、模拟上游、事件和连接测试。
 - `LIVESTUDIO_PORT` 可改工作台端口。若改端口，Chrome 会使用新的存储空间。

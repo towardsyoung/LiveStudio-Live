@@ -362,8 +362,9 @@ $('open-output').onclick = () => {
   } else startPlayback();
   playbackUI();
 
-  // The workbench paints the output so it does not depend on the popup's animation callbacks.
-  let lastSequence = -1, lastTime = -1;
+  // Use the output window's paint cycle when the workbench is in the background.
+  // Keep a timer for capture software that can read an occluded output window.
+  let lastSequence = -1, lastTime = -1, lastPaintAt = -Infinity;
   function paint() {
     if (!active) {
       if (lastSequence !== -1) {
@@ -371,20 +372,30 @@ $('open-output').onclick = () => {
         lastSequence = -1;
       }
     } else if (video.readyState >= 2 && video.videoWidth && (seq !== lastSequence || video.currentTime !== lastTime)) {
+      const now = performance.now();
+      if (seq === lastSequence && now - lastPaintAt < 1000 / 30 - 2) return;
       const scale = Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
       const width = video.videoWidth * scale, height = video.videoHeight * scale;
       ctx.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
       lastSequence = seq;
       lastTime = video.currentTime;
+      lastPaintAt = now;
       lastCanvasFrameAt = Date.now();
     }
   }
+  let paintFrame;
+  function paintOnFrame() {
+    paint();
+    paintFrame = view.requestAnimationFrame(paintOnFrame);
+  }
   paint();
+  paintFrame = view.requestAnimationFrame(paintOnFrame);
   const paintTimer = setInterval(paint, 1000 / 30);
 
   const closeOutput = () => view.close();
   window.addEventListener('pagehide', closeOutput);
   view.addEventListener('pagehide', () => {
+    view.cancelAnimationFrame(paintFrame);
     clearInterval(paintTimer);
     window.removeEventListener('pagehide', closeOutput);
     outputWindow = null;

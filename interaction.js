@@ -303,6 +303,11 @@
     armLive(liveArmedSession ? null : status.sessionId);
     renderControls();
   };
+  $('live-join').onchange = () => {
+    if ($('live-join').checked) return;
+    removeQueued(job => job.source === 'live' && job.type === 'join', 'join_disabled');
+    playbackUI();
+  };
 
   for (const id of ['live-filter-source', 'live-filter-type', 'live-filter-result']) $(id).onchange = scheduleRender;
   $('live-debug-type').onchange = () => { $('live-debug-text').hidden = $('live-debug-type').value !== 'chat'; };
