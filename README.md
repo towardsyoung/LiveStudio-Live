@@ -19,7 +19,7 @@ LiveStudio 是一个在桌面 Chrome 中使用的**直播互动工作台和 9:16
   </tr>
 </table>
 
-[下载完整开播录屏（MP4）](https://github.com/towardsyoung/LiveStudio-Live/releases/download/live-demo/livestudio-live-demo.mp4) · [观看原帖（X）](https://x.com/samdychan/status/2126765079412776988)
+[下载完整开播录屏（MP4）](https://github.com/towardsyoung/LiveStudio-Live/releases/download/live-demo/livestudio-live-demo.mp4) · [观看原帖（X）](https://x.com/samdychan/status/2127583825735901219)
 
 ## 工作台截图
 
