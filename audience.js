@@ -102,7 +102,7 @@ const roomActivity = (() => {
   }
 
   function show(type, user, message) {
-    const person = byName.get(user);
+    const person = byName.get(user) || { name: user, level: 1, score: 0 };
     if (type === 'join') { online++; arrival(person); updateCounts(); }
     else if (type === 'like') applaud(person,1);
     else bubble(person,message);

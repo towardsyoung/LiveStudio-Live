@@ -864,7 +864,7 @@ svg {
 
 .quick {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 .quick button {
@@ -915,6 +915,19 @@ svg {
 .quick-target.has-clip {
   color: var(--accent-text);
 }
+.sim-gift-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.sim-gift-form input {
+  min-width: 0;
+  width: 100%;
+  padding: 5px 8px;
+}
+.sim-gift-form .chip-btn { justify-content: center; }
+.gift-pool-slot, .rule-output-editor { display: grid; gap: 7px; min-width: 0; }
+.rule-output-editor input[type="text"] { width: 100%; min-width: 0; }
 
 .tile {
   width: 32px;

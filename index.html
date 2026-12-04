@@ -230,8 +230,25 @@
                 <span class="quick-name">观众点赞</span>
                 <small class="quick-target" data-target-for="like">待读取</small>
               </button>
+              <button type="button" data-event="share">
+                <span class="tile mint"><i data-icon="share"></i></span>
+                <span class="quick-name">分享直播间</span>
+                <small class="quick-target" data-target-for="share">待读取</small>
+              </button>
             </div>
 
+            <div class="section-row"><h3>模拟送礼</h3><span class="section-tip">按礼物规则播放切片与场控</span></div>
+            <form id="sim-gift-form" class="sim-gift-form">
+              <input id="sim-gift-sender" value="建材一哥" maxlength="40" required aria-label="送礼观众昵称" title="送礼观众昵称">
+              <input id="sim-gift-name" value="大火箭" list="sim-gift-names" maxlength="60" required aria-label="礼物名称" title="选择或输入礼物名称">
+              <datalist id="sim-gift-names"><option value="大火箭"></option><option value="玫瑰"></option><option value="小心心"></option></datalist>
+              <input id="sim-gift-id" placeholder="礼物 ID（选填）" maxlength="40" aria-label="模拟礼物 ID">
+              <button type="submit" class="chip-btn" id="sim-gift-send">模拟送礼</button>
+            </form>
+            <div class="section-row" id="sim-voice-feedback" hidden>
+              <p id="sim-voice-state" class="live-feedback" role="status"></p>
+              <button type="button" id="sim-voice-stop" class="text-btn" hidden>停止播报</button>
+            </div>
             <div class="section-row">
               <h3>模拟观众弹幕</h3>
               <span class="section-tip">按规则顺序匹配关键词</span>
@@ -367,12 +384,14 @@
                   <button class="btn-secondary">测试规则</button>
                 </form>
                 <div class="scenario-chips">
+                  <button type="button" id="voice-preview-rocket" class="chip-btn" aria-pressed="false" title="试听建材一哥送大火箭的感谢语">大火箭试音</button>
                   <button type="button" class="chip-btn" data-live-scenario="duplicate">重复</button>
                   <button type="button" class="chip-btn" data-live-scenario="burst">连续进场</button>
                   <button type="button" class="chip-btn" data-live-scenario="late">迟到</button>
                   <button type="button" class="chip-btn" data-live-scenario="disconnect">掉线</button>
                 </div>
                 <p id="live-debug-feedback" class="live-feedback" role="status"></p>
+                <p id="voice-preview-state" class="live-feedback" role="status"></p>
               </div>
             </article>
 

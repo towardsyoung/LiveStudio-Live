@@ -13,7 +13,7 @@
     queue_full: '待播队列已满', paused: '工作台已暂停', skipped: '已移除或跳过', observer: '仅观察标签',
     observation_only: '此类型只记录', join_disabled: '进场插播未启用', duplicate: '重复事件',
     invalid_event: '无效事件', unknown_join_action: '未识别的进场动作', unknown_social_action: '未识别的社交动作',
-    simulated_status: '模拟连接状态'
+    simulated_status: '模拟连接状态', video_disabled: '规则关闭切片'
   };
   const list = $('live-events');
   const rows = [];
@@ -30,9 +30,13 @@
   let pendingRender = false;
   const voice = new GiftVoice();
   let voiceSettings, voiceOpening, voiceRevision = 0;
+  let rocketPreview;
+  let simulationRevision = 0, pendingAudio = 0;
   let voiceOwner = playbackOwner;
 
   function closeVoice(message = '') {
+    stopSimulatedSpeech();
+    stopRocketPreview();
     voiceRevision++;
     voiceOpening = null;
     voice.disable();
@@ -94,7 +98,7 @@
 
   function setStatus(next) {
     if (next.state !== 'ready' || next.sessionId !== status.sessionId) {
-      closeVoice();
+      if (voice.session || voiceOpening || !online || next.sessionId !== status.sessionId) closeVoice();
       likeCount=0;giftGroups.clear();
       armLive(null);
       armedAt = 0;
@@ -139,6 +143,9 @@
     $('voice-arm').disabled = !canConnect || status.state !== 'ready' || !voiceSettings?.configured;
     $('voice-arm').title = voiceSettings?.configured ? '独立于视频自动插播' : '请先完成画外场控的模型设置';
     $('voice-provider').disabled = $('voice-save').disabled = !canConnect || !voiceSettings;
+    $('voice-preview-rocket').disabled = !playbackOwner;
+    $('voice-preview-rocket').textContent = rocketPreview ? '停止试音' : '大火箭试音';
+    $('voice-preview-rocket').setAttribute('aria-pressed', String(Boolean(rocketPreview)));
     $('live-join').disabled = !playbackOwner;
     $('live-binding').textContent = binding ? '已绑定 ' + binding.anchorName + ' · ' + binding.lookupId : '尚未绑定主播';
     $('live-candidate').hidden = !candidate;
@@ -196,8 +203,9 @@
   function candidates() {
     return config.comments.map((rule,index)=>({rule,id:'r'+index,description:JSON.stringify({
       intent:rule.intent || rule.words, keywords:rule.words,
-      replies:poolFor(rule.clip,rule.extra).filter(n=>clips.has(n)).map(n=>config.lines[n] || n)
-    })})).filter(c=>poolFor(c.rule.clip,c.rule.extra).some(n=>clips.has(n)));
+      replies:[...(rule.actions?.video === false ? [] : poolFor(rule.clip,rule.extra).filter(n=>clips.has(n)).map(n=>config.lines[n] || n)),
+        ...(rule.actions?.voice && rule.actions.text ? [rule.actions.text] : [])]
+    })})).filter(c=>c.rule.actions?.voice || (c.rule.actions?.video !== false && poolFor(c.rule.clip,c.rule.extra).some(n=>clips.has(n))));
   }
   async function decide(text,record,test=false) {
     const choices=candidates();
@@ -249,6 +257,57 @@
       displayVoice(settings);
     } catch (error) { report('voice-config-state', error.message); }
   };
+  function voiceMixer() {
+    const mixer = studioSound.mixer();
+    mixer.context.onstatechange = () => {
+      if ((voice.session || rocketPreview || voice.active?.simulated) && mixer.context.state !== 'running') {
+        closeVoice('音频输出已暂停');
+        renderControls();
+      }
+    };
+    return mixer;
+  }
+
+  function stopRocketPreview(message = '试音已停止') {
+    if (!rocketPreview) return;
+    rocketPreview = null;
+    if (voice.active?.preview) voice.finish(voice.active, message);
+    report('voice-preview-state', message);
+    renderControls();
+  }
+
+  $('voice-preview-rocket').onclick = async () => {
+    if (rocketPreview) return stopRocketPreview();
+    if (!playbackOwner) return;
+    const feedback = message => report('voice-preview-state', message);
+    if (!online) return feedback('请启动并连接本机工作台服务后试音。');
+    if (!voiceSettings?.configured) return feedback('请先在「画外场控」填写 API Key 和音色，保存场控设置后再试音。');
+    const trial = { at: Date.now() };
+    rocketPreview = trial;
+    renderControls();
+    feedback('正在准备音频输出…');
+    const timer = setTimeout(() => {
+      if (rocketPreview === trial) stopRocketPreview('已错过合成时限');
+    }, 1000);
+    try {
+      await studioSound.resume();
+      clearTimeout(timer);
+      if (rocketPreview !== trial) return;
+      await voice.previewRocket(voiceMixer(), voiceSettings, trial.at, message => {
+        if (rocketPreview !== trial) return;
+        feedback('建材一哥送大火箭 · ' + message);
+        if (!voice.active?.preview) {
+          rocketPreview = null;
+          renderControls();
+        }
+      });
+    } catch {
+      if (rocketPreview === trial) stopRocketPreview('音频输出不可用，请重试');
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   $('voice-arm').onclick = async () => {
     if (voice.session || voiceOpening) { closeVoice('语音场控已关闭'); renderControls(); return; }
     if (!playbackOwner || !online || status.state !== 'ready' || !voiceSettings?.configured) return;
@@ -258,12 +317,8 @@
     try {
       await studioSound.resume();
       if (revision !== voiceRevision) return;
-      const mixer = studioSound.mixer();
-      mixer.context.onstatechange = () => {
-        if (voice.session && mixer.context.state !== 'running') { closeVoice('音频输出已暂停，场控已关闭'); renderControls(); }
-      };
-      voice.enable(voiceOpening, mixer, voiceSettings);
-      report('voice-state', '场控已启用，礼物到达时独立播报。');
+      voice.enable(voiceOpening, voiceMixer(), voiceSettings);
+      report('voice-state', '场控已启用，按互动规则独立播报。');
     } catch { if (revision === voiceRevision) closeVoice('音频输出不可用，请重试'); }
     finally { if (revision === voiceRevision) voiceOpening = null; renderControls(); }
   };
@@ -277,7 +332,7 @@
   })));
   $('jev-test').onclick=()=>modelAction(async()=>{
     const text=$('jev-text').value.trim(); if(!text) return report('jev-status','请输入弹幕');
-    const local=matchInteraction('chat',text); if(local.clipName) return report('jev-status','关键词命中 · '+local.clipName);
+    const local=matchInteraction('chat',text); if(local.rule) return report('jev-status','关键词命中 · '+(local.clipName || '场控播报'));
     const {result,match}=await decide(text,false,true);
     report('jev-status',[modelMessage(result),match?.clipName].filter(Boolean).join(' · '));
   });
@@ -317,19 +372,13 @@
       addRow(event, {}, event.reason, true);
       return;
     }
-    let match = matchInteraction(event.type, event.data?.text || '',undefined,event.data?.giftId);
-    const row = addRow(event, match, interactionExpiry(event) <= Date.now() ? 'expired' : match.clipName ? 'observe' : 'no_match');
+    let match = matchInteraction(event.type, event.data?.text || '',undefined,event.data?.giftId,event.data?.name);
+    const row = addRow(event, match, interactionExpiry(event) <= Date.now() ? 'expired' : !match.actions.video ? 'video_disabled' : match.clipName ? 'observe' : 'no_match');
     if (!row || historical || frame !== 'interaction') return;
     status.lastEventAt = event.receivedAt;
     $('live-last-event').textContent = time(event.receivedAt);
-    if (playbackOwner && status.state === 'ready' && status.sessionId === event.sessionId) {
-      voice.accept(event, message => {
-        (row.voiceSteps ??= []).push({ message, at: new Date().toISOString() });
-        scheduleRender();
-      });
-    }
     if(!playbackOwner || status.sessionId !== event.sessionId || interactionExpiry(event)<=Date.now()) return;
-    if(event.type==='chat' && !match.clipName){
+    if(event.type==='chat' && !match.rule){
       row.outcome='pending';
       try {
         const decision=await decide(event.data.text,true);
@@ -345,14 +394,16 @@
       scheduleRender();
       if(!match) return;
     }
-    if (!playbackOwner || !liveArmedSession || event.sessionId !== liveArmedSession || Date.parse(event.receivedAt) <= armedAt) return;
-    if(event.type==='like'){
+    if (!playbackOwner || status.state !== 'ready' || status.sessionId !== event.sessionId) return;
+    if(event.type==='like' && (liveArmedSession || voice.session)){
       likeCount+=event.data.count || 1;
       if(likeCount<config.likeThreshold) {row.outcome='observation_only';return;}
       likeCount%=config.likeThreshold;
     }
+    if (match.actions.voice) voice.accept(event, message => noteVoice(row,message), match.actions.text);
+    if (!liveArmedSession || event.sessionId !== liveArmedSession || Date.parse(event.receivedAt) <= armedAt) return;
     if(event.type==='gift' && event.data.groupId && event.data.groupId!=='0'){
-      const id=event.data.groupId;
+      const id=JSON.stringify([event.actor?.id,event.data.giftId,event.data.groupId]);
       if(giftGroups.has(id)) {row.outcome='duplicate';return;}
       giftGroups.add(id); if(giftGroups.size>2048) giftGroups.delete(giftGroups.values().next().value);
     }
@@ -408,7 +459,7 @@
         trial.type = 'button';
         trial.onclick = () => {
           if (liveArmedSession || !playbackOwner) return;
-          row.outcome = enqueueInteraction(event, 'debug', matchInteraction(event.type, event.data?.text || '', undefined, event.data?.giftId));
+          row.outcome = enqueueInteraction(event, 'debug', matchInteraction(event.type, event.data?.text || '', undefined, event.data?.giftId,event.data?.name));
           scheduleRender();
         };
         detail.append(trial);
@@ -428,9 +479,57 @@
     scheduleRender();
   });
 
-  window.addEventListener('studio-simulator-result', ({ detail: { event, match, outcome } }) => {
+  function noteVoice(row,message) {
+    (row.voiceSteps ??= []).push({message, at:new Date().toISOString()});
+    scheduleRender();
+  }
+
+  function simulationFeedback(message) {
+    $('sim-voice-feedback').hidden = false;
+    report('sim-voice-state',message);
+    $('sim-voice-stop').hidden = !(pendingAudio || voice.active?.simulated || voice.waiting?.simulated);
+  }
+  function stopSimulatedSpeech() {
+    const wasRunning = pendingAudio || voice.active?.simulated || voice.waiting?.simulated;
+    simulationRevision++;
+    pendingAudio = 0;
+    voice.stopSimulation();
+    if (wasRunning) simulationFeedback('模拟播报已停止');
+  }
+  $('sim-voice-stop').onclick = stopSimulatedSpeech;
+  let latestSimulationRow;
+  window.addEventListener('studio-simulator-result', async ({ detail: { event, match, outcome } }) => {
     const row = addRow(event, match, outcome);
     if (row && outcome === 'queued') row.steps.push({ result: 'queued', at: new Date().toISOString() });
+    if (!row) return;
+    latestSimulationRow = row;
+    const feedback = message => {
+      noteVoice(row,message);
+      if (latestSimulationRow === row) simulationFeedback((event.data.name || types[event.type]) + ' · ' + message);
+    };
+    if (liveArmedSession) return feedback('实播自动插播中，仅记录模拟');
+    if (outcome === 'observation_only') return feedback('未达到累计点赞数');
+    if (!match.actions.voice) return feedback('规则关闭场控');
+    if (!online || !voiceSettings?.configured) return feedback('请在本机「实时互动 → 画外场控」保存语音配置');
+    const revision = simulationRevision;
+    pendingAudio++;
+    feedback('正在准备播报');
+    let unlockTimer;
+    try {
+      await Promise.race([studioSound.resume(), new Promise((_, reject) => {
+        unlockTimer = setTimeout(() => reject(Error('已错过合成时限')), 1000);
+      })]);
+      clearTimeout(unlockTimer);
+      if (revision !== simulationRevision || !playbackOwner || liveArmedSession) return;
+      const mixer = voiceMixer();
+      await voice.simulate(event,mixer,voiceSettings,feedback,match.actions.text);
+    } catch (err) {
+      if (revision === simulationRevision) feedback(err.message === '已错过合成时限' ? err.message : '音频输出不可用');
+    } finally {
+      clearTimeout(unlockTimer);
+      if (revision === simulationRevision) pendingAudio--;
+      $('sim-voice-stop').hidden = !(pendingAudio || voice.active?.simulated || voice.waiting?.simulated);
+    }
   });
 
   window.addEventListener('studio-interaction-visible', scheduleRender);
@@ -505,6 +604,7 @@
   };
   $('live-arm').onclick = () => {
     if (!playbackOwner || !online || status.state !== 'ready') return;
+    if (!liveArmedSession) stopSimulatedSpeech();
     armedAt = liveArmedSession ? 0 : Date.now();
     armLive(liveArmedSession ? null : status.sessionId);
     renderControls();

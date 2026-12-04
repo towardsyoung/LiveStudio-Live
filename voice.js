@@ -1,5 +1,10 @@
 "use strict";
 
+function voiceEventTime(event) {
+  const received = Date.parse(event.receivedAt);
+  return Math.min(received, Date.parse(event.occurredAt) || received);
+}
+
 // The live voice queue has its own clock and never waits for the video player.
 class GiftVoice {
   session = null;
@@ -17,7 +22,15 @@ class GiftVoice {
   configure(settings) {
     this.settings = settings;
     if (this.mixer) this.mixer.voiceGain.gain.value = settings.volume / 100;
-    if (this.active?.started) this.duck(true);
+    if (this.active?.preview) this.active.gain.gain.value = settings.volume / 100;
+    else if (this.active?.started) this.duck(true);
+  }
+
+  previewRocket(mixer, settings, at, note) {
+    if (this.active) return note('场控正在播报，请稍后试音');
+    this.mixer = mixer;
+    this.configure(settings);
+    return this.start({ at, note, preview: true });
   }
 
   duck(speaking) {
@@ -31,8 +44,20 @@ class GiftVoice {
     if (this.active) this.finish(this.active, '场控已关闭');
   }
 
-  accept(event, note) {
-    if (event.type !== 'gift' || event.source !== 'douyinLive') return;
+  stopSimulation() {
+    if (this.waiting?.simulated) this.dropWaiting('模拟播报已停止');
+    if (this.active?.simulated) this.finish(this.active,'模拟播报已停止');
+  }
+
+  simulate(event, mixer, settings, note, template) {
+    if (this.active && !this.active.simulated) return note('场控繁忙');
+    this.mixer = mixer;
+    this.configure(settings);
+    return this.schedule(event, voiceEventTime(event), note, template, true);
+  }
+
+  accept(event, note, template) {
+    if (event.source !== 'douyinLive') return;
     if (event.sessionId !== this.groupSession) {
       this.groupSession = event.sessionId;
       this.groups.clear();
@@ -43,12 +68,20 @@ class GiftVoice {
     this.groups.add(id);
     if (this.groups.size > 2048) this.groups.delete(this.groups.values().next().value);
     if (!this.session || this.session !== event.sessionId) return;
-    if (seen) return note('重复礼物');
-    const received = Date.parse(event.receivedAt);
-    const at = Math.min(received, Date.parse(event.occurredAt) || received);
-    if (at <= this.enabledAt) return note('启用前的礼物');
+    if (seen) return note('重复事件');
+    const at = voiceEventTime(event);
+    if (at <= this.enabledAt) return note(event.type === 'gift' ? '启用前的礼物' : '启用前的事件');
+    return this.schedule(event, at, note, template, false);
+  }
+
+  schedule(event, at, note, template, simulated) {
     if (!(Date.now() < at + 1000)) return note('已错过合成时限');
-    const job = { event, at, note, big: [event.data.giftId, event.data.name].some(v => this.settings.bigGifts.includes(v)) };
+    const job = { event, at, note, template, simulated, big: event.type === 'gift' &&
+      [event.data.giftId, event.data.name].some(v => this.settings.bigGifts.includes(v)) };
+    if (!simulated) {
+      if (this.waiting?.simulated) this.dropWaiting('真实互动优先');
+      if (this.active?.preview || this.active?.simulated) this.finish(this.active, '真实互动优先', false);
+    }
     if (!this.active) return this.start(job);
     if (job.big && !this.active.big && !this.active.started) {
       this.finish(this.active, '大礼物优先', false);
@@ -80,7 +113,7 @@ class GiftVoice {
     const now = this.mixer.context.currentTime;
     if (job.started) {
       job.gain.gain.setTargetAtTime(0, now, 0.004);
-      this.duck(false);
+      if (!job.preview) this.duck(false);
     }
     for (const node of job.nodes) {
       node.onended = () => node.disconnect();
@@ -89,7 +122,7 @@ class GiftVoice {
     const gain = job.gain;
     setTimeout(() => gain.disconnect(), 20);
     job.note(reason);
-    if (advance && this.waiting && this.session) {
+    if (advance && this.waiting && (this.session || this.waiting.simulated)) {
       const next = this.waiting;
       this.waiting = null;
       clearTimeout(next.timer);
@@ -105,13 +138,21 @@ class GiftVoice {
     job.controller = new AbortController();
     job.nodes = new Set();
     job.gain = context.createGain();
-    job.gain.connect(voiceGain);
+    if (job.preview) {
+      job.gain.gain.value = this.settings.volume / 100;
+      job.gain.connect(context.destination);
+    } else {
+      job.gain.connect(voiceGain);
+    }
     job.timer = setTimeout(() => this.finish(job, '已错过开口时限'), job.at + 2500 - Date.now());
     job.note('请求合成');
     try {
-      const { eventId, sessionId } = job.event;
-      const response = await fetch('/api/v1/voice/speech', { method: 'POST', signal: job.controller.signal,
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId, sessionId }) });
+      const path = job.preview ? '/api/v1/debug/voice/rocket' : '/api/v1/voice/speech';
+      const payload = job.preview ? { requestedAt: job.at } : job.simulated
+        ? { event: job.event, requestedAt: job.at, template: job.template }
+        : { eventId: job.event.eventId, sessionId: job.event.sessionId, template: job.template };
+      const response = await fetch(job.simulated ? '/api/v1/debug/voice/interaction' : path, { method: 'POST', signal: job.controller.signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       if (!response.ok) throw Error((await response.json()).error?.message || '语音服务不可用');
       const rate = Number(response.headers.get('X-Sample-Rate'));
       if (!Number.isInteger(rate) || rate < 8000 || rate > 96000) throw Error('音频采样率无效');
@@ -161,7 +202,7 @@ class GiftVoice {
         if (!job.started) {
           job.started = true;
           clearTimeout(job.timer);
-          this.duck(true);
+          if (!job.preview) this.duck(true);
           job.note('开始播报');
         }
         clearTimeout(job.stall);

@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { eventTypes, normalizeEvent } from './events.mjs';
 import { doubaoSpeech, doubaoSpeechV3 } from './providers/doubao-speech.mjs';
 
 function spokenName(value, limit) {
@@ -17,6 +18,21 @@ export function giftSpeech(event, bigGifts) {
     direction: big ? '你是画外场控。先惊喜，再带着笑意激动地感谢，重读礼物名，昵称念清楚，不喊叫。' :
       '你是画外场控。自然、亲切，轻快地感谢，清楚读出昵称和礼物名。'
   };
+}
+
+function interactionSpeech(event, bigGifts, template) {
+  const name = spokenName(event.actor?.name, 16) || '你';
+  const gift = spokenName(event.data?.name, 20) || '礼物';
+  const lines = { join: '欢迎' + name + '来到直播间！', follow: '谢谢' + name + '的关注！',
+    like: '谢谢' + name + '的点赞！', share: '感谢' + name + '分享直播间！', chat: name + '，看到你的留言啦！' };
+  const speech = event.type === 'gift' ? giftSpeech(event, bigGifts) : {
+    text: lines[event.type], emotion: 'happy', direction: '你是画外场控。用自然、轻快的语气回应观众，清楚读出昵称。'
+  };
+  if (typeof template === 'string' && template.trim()) {
+    speech.text = template.trim().slice(0,160).replace(/\{昵称\}/g, () => name)
+      .replace(/\{礼物\}/g, () => gift).replace(/[\[\]]/g,'');
+  }
+  return speech;
 }
 
 export function voiceRoutes(app, bridge, store, { speechAdapters = [doubaoSpeechV3, doubaoSpeech], speechRequest = fetch } = {}) {
@@ -50,29 +66,65 @@ export function voiceRoutes(app, bridge, store, { speechAdapters = [doubaoSpeech
     res.json(publicSettings(next));
   });
 
-  app.post('/api/v1/voice/speech', async (req, res) => {
+  function speechConfig(req, res, origin) {
+    const cfg = read(store(req));
+    const adapter = adapters.get(cfg.provider);
+    if (!adapter || (adapter.requiresKey && !cfg.key)) {
+      error(res, 409, '请先完成语音模型配置');
+      return;
+    }
+    if (!(Date.now() < origin + 1000)) {
+      error(res, 410, '已错过合成时限');
+      return;
+    }
+    return { ...cfg, adapter };
+  }
+
+  app.post('/api/v1/debug/voice/rocket', (req, res) => {
+    const at = req.body?.requestedAt;
+    if (!Number.isSafeInteger(at)) return error(res, 400, '缺少试音触发时间');
+    const origin = Math.min(at, Date.now());
+    const cfg = speechConfig(req, res, origin);
+    if (!cfg) return;
+    const gift = { actor: { name: '建材一哥' }, data: { name: '大火箭' } };
+    return streamSpeech(res, cfg, origin, giftSpeech(gift, ['大火箭']));
+  });
+
+  app.post('/api/v1/voice/speech', (req, res) => {
     const { sessionId, eventId } = req.body ?? {};
     if (!sessionId || bridge.status?.state !== 'ready' || bridge.status.sessionId !== sessionId) {
       return error(res, 409, '直播会话已结束');
     }
-    const entry = bridge.recent.find(({ event, data }) => event === 'interaction' && data.type === 'gift' &&
+    const entry = bridge.recent.find(({ event, data }) => event === 'interaction' && eventTypes.has(data.type) &&
       data.source === 'douyinLive' && data.sessionId === sessionId && data.eventId === eventId);
-    if (!entry) return error(res, 404, '礼物事件不可用');
+    if (!entry) return error(res, 404, '互动事件不可用');
     const event = entry.data, received = Date.parse(event.receivedAt);
     const origin = Math.min(received, Date.parse(event.occurredAt) || received);
-    const cfg = read(store(req));
-    const adapter = adapters.get(cfg.provider);
-    if (!adapter || (adapter.requiresKey && !cfg.key)) return error(res, 409, '请先完成语音模型配置');
-    if (!(Date.now() < origin + 1000)) return error(res, 410, '已错过合成时限');
+    const cfg = speechConfig(req, res, origin);
+    if (!cfg) return;
     if (attemptedSession !== sessionId) {
       attemptedSession = sessionId;
       attempted.clear();
     }
     const group = event.data.groupId;
     const identity = group && group !== '0' ? JSON.stringify([event.actor?.id, event.data.giftId, group]) : eventId;
-    if (attempted.has(identity)) return error(res, 409, '该礼物已处理');
+    if (attempted.has(identity)) return error(res, 409, '该事件已处理');
     attempted.add(identity);
     if (attempted.size > 2048) attempted.delete(attempted.values().next().value);
+    return streamSpeech(res, cfg, origin, interactionSpeech(event, cfg.bigGifts, req.body.template));
+  });
+
+  app.post('/api/v1/debug/voice/interaction', (req, res) => {
+    const { event, requestedAt, template } = req.body ?? {};
+    const sample = normalizeEvent(event, { source: 'simulator' });
+    if (!sample || !Number.isSafeInteger(requestedAt)) return error(res,400,'模拟事件或触发时间无效');
+    const origin = Math.min(requestedAt, Date.parse(sample.occurredAt) || requestedAt, Date.now());
+    const cfg = speechConfig(req, res, origin);
+    if (!cfg) return;
+    return streamSpeech(res, cfg, origin, interactionSpeech(sample, cfg.bigGifts, template));
+  });
+
+  async function streamSpeech(res, { adapter, speaker, key }, origin, speech) {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     res.once('close', cancel);
@@ -80,8 +132,7 @@ export function voiceRoutes(app, bridge, store, { speechAdapters = [doubaoSpeech
     const endTimer = setTimeout(cancel, 12000);
     let sent = false;
     try {
-      const audio = adapter.synthesize({ ...giftSpeech(event, cfg.bigGifts), speaker: cfg.speaker, key: cfg.key,
-        signal: controller.signal }, speechRequest);
+      const audio = adapter.synthesize({ ...speech, speaker, key, signal: controller.signal }, speechRequest);
       for await (const pcm of audio) {
         controller.signal.throwIfAborted();
         if (!pcm.length) continue;
@@ -108,5 +159,5 @@ export function voiceRoutes(app, bridge, store, { speechAdapters = [doubaoSpeech
       res.off('close', cancel);
       cancel();
     }
-  });
+  }
 }

@@ -52,7 +52,8 @@ const builtinPreset = name => clips.has(name) ? name : '';
 
 const defaultConfig = {
   idle: standbys.length ? standbys : [...clips.keys()],
-  pools: {}, lines: {}, cooldowns:{join:10}, gift: '', share: '', likeThreshold: 10, gifts: {},
+  pools: {}, lines: {}, cooldowns:{join:10}, gift: builtinPreset('谢谢关注（3 秒）'), share: '', likeThreshold: 10, gifts: {},
+  actions: {}, giftActions: {},
   join: builtinPreset('欢迎（3 秒）'),
   follow: builtinPreset('谢谢关注（3 秒）'),
   like: '',
@@ -66,7 +67,7 @@ const defaultConfig = {
 let config = structuredClone(defaultConfig);
 try {
   const saved = JSON.parse(localStorage.getItem('studio.rules.v1'));
-  if (saved) config = ruleConfig({ ...defaultConfig, ...saved }) || config;
+  if (saved) config = ruleConfig({ ...defaultConfig, gift:'', ...saved }) || config;
 } catch {}
 
 function save() {
@@ -490,19 +491,29 @@ function chooseClip(key, pool) {
   }
   return '';
 }
-function matchInteraction(type, msg = '', rule, giftId) {
+function actionSettings(type, saved) {
+  return {video: saved?.video !== false, voice: saved?.voice ?? (type === 'gift'), text: saved?.text || ''};
+}
+function matchInteraction(type, msg = '', rule, giftId, giftName) {
   const normalized = normalize(msg);
   if (type === 'chat' && !rule) rule = config.comments.find(r =>
-    words(r.words).some(w => normalize(w) && normalized.includes(normalize(w))) && poolFor(r.clip,r.extra).length);
-  const giftPool = type === 'gift' && giftId && Object.hasOwn(config.gifts,giftId) && config.gifts[giftId];
-  const key = rule || (giftPool ? 'gift:' + giftId : type);
+    words(r.words).some(w => normalize(w) && normalized.includes(normalize(w))) &&
+    (r.actions?.voice || (r.actions?.video !== false && poolFor(r.clip,r.extra).length)));
+  const giftKey = type === 'gift' && [giftId, giftName].find(k => k &&
+    (Object.hasOwn(config.gifts,k) || Object.hasOwn(config.giftActions,k)));
+  const giftPool = giftKey && Object.hasOwn(config.gifts,giftKey) && config.gifts[giftKey];
+  const actions = actionSettings(type, rule?.actions || (giftKey && Object.hasOwn(config.giftActions,giftKey)
+    ? config.giftActions[giftKey] : config.actions[type]));
+  const key = rule || (giftPool ? 'gift:' + giftKey : type);
   const pool = giftPool || (type === 'chat' ? poolFor(rule?.clip,rule?.extra) : poolFor(config[type],config.pools[type]));
-  return { key, pool, clipName:chooseClip(key,pool) || pool[0] || '', rule:rule?.words || (pool.length ? type : '') };
+  return { key, pool, actions, clipName: actions.video ? chooseClip(key,pool) || pool[0] || '' : '',
+    rule:rule?.words || (pool.length || actions.voice ? type : '') };
 }
 
 function enqueueInteraction(event, source, match) {
   const { clipName } = match;
   if (!playbackOwner) return 'observer';
+  if (!match.actions.video) return 'video_disabled';
   if (!clipName) return 'no_match';
   if (!clips.has(clipName) || failed.has(clipName)) return 'media_error';
   const now = Date.now();
@@ -535,37 +546,51 @@ function interactionExpiry(event, now = Date.now()) {
   return Math.min(clock, Number.isFinite(occurred) ? occurred : clock) + 20000;
 }
 
-let jobSerial = 0;
-function dispatch(type, msg = '') {
+let jobSerial = 0, simulatedLikes = 0;
+function dispatch(type, msg = '', gift) {
   if (!playbackOwner) return '';
-  const user = aliases[serial++ % aliases.length];
+  const user = gift?.sender || aliases[serial % aliases.length];
+  serial++;
   const info = {
     join: ['进入了直播间', '观众进场', 'enter'],
     follow: ['关注了主播', '关注主播', 'userplus'],
     like: ['点了赞', '观众点赞', 'heart'],
-    gift: ['送出礼物','礼物','heart'], share: ['分享了直播间','分享','share'],
+    gift: ['送出' + (gift?.name || '大火箭'),'礼物','heart'], share: ['分享了直播间','分享','share'],
     chat: [msg, '观众弹幕', 'chat']
   }[type];
 
   roomActivity.show(type, user, info[0]);
-  const match = matchInteraction(type, msg);
-  const event = { type, eventId: 'manual-' + serial, source: 'simulator', actor: { name: user }, data: { text: msg }, receivedAt: new Date().toISOString() };
-  const outcome = liveArmedSession ? 'observe' : enqueueInteraction(event, 'manual', match);
+  const data = type === 'gift' ? {name: gift?.name || '大火箭', giftId: gift?.giftId || '', count: 1} : {text: msg};
+  const match = matchInteraction(type, msg, undefined, data.giftId, data.name);
+  const event = { type, eventId: 'manual-' + serial, source: 'simulator', actor: { name: user }, data, receivedAt: new Date().toISOString() };
+  const belowThreshold = !liveArmedSession && type === 'like' && ++simulatedLikes < config.likeThreshold;
+  if (type === 'like' && !belowThreshold) simulatedLikes = 0;
+  const outcome = liveArmedSession ? 'observe' : belowThreshold ? 'observation_only' : enqueueInteraction(event, 'manual', match);
+  if (!liveArmedSession && !belowThreshold && ((gift && match.actions.video) || match.actions.voice)) {
+    setMonitorMuted(false);
+    paused = false;
+    if (!active) next();
+    else if (video.paused && !video.ended) startPlayback();
+  }
   const queuedClip = outcome === 'queued' ? match.clipName : '';
   const result = queuedClip ? '已入队 · ' + queuedClip :
-    outcome === 'media_error' ? '素材不可用' : liveArmedSession ? '仅调试' : '仅画面互动';
+    outcome === 'media_error' ? '素材不可用' : liveArmedSession ? '仅调试' :
+    belowThreshold ? '未达到累计点赞数' : match.actions.voice ? '按规则调度场控' : '仅画面互动';
   window.dispatchEvent(new CustomEvent('studio-simulator-result', { detail: { event, match, outcome } }));
   log(info[1], user + ' ' + info[0] + ' · ' + result, info[2], queuedClip);
   return queuedClip;
 }
 
 function syncSimulatorMeta() {
-  for (const key of ['join', 'follow', 'like']) {
+  const giftNames = new Set(['大火箭','玫瑰','小心心',...Object.keys(config.gifts),...Object.keys(config.giftActions)]);
+  $('sim-gift-names').replaceChildren(...[...giftNames].filter(name => !/^\d+$/.test(name)).map(name => new Option(name,name)));
+  for (const key of ['join', 'follow', 'like', 'share']) {
     const target = document.querySelector(`[data-target-for="${key}"]`);
     if (!target) continue;
     const clip = config[key];
     const valid = clip && clips.has(clip);
-    target.textContent = valid ? clip : '仅画面互动';
+    const outputs = actionSettings(key,config.actions[key]);
+    target.textContent = [outputs.video && valid && clip, outputs.voice && '场控'].filter(Boolean).join(' + ') || '仅画面互动';
     target.classList.toggle('has-clip', Boolean(valid));
   }
 }
@@ -573,6 +598,11 @@ function syncSimulatorMeta() {
 document.querySelectorAll('[data-event]').forEach(b => {
   b.onclick = () => dispatch(b.dataset.event);
 });
+$('sim-gift-form').onsubmit = e => {
+  e.preventDefault();
+  const name = $('sim-gift-name').value.trim(), sender = $('sim-gift-sender').value.trim();
+  if (name && sender) dispatch('gift', '', {name, sender, giftId: $('sim-gift-id').value.trim()});
+};
 
 for (const prefix of ['sim', 'room']) {
   $(prefix + '-form').onsubmit = e => {
@@ -608,16 +638,16 @@ video.onpointerup = () => {
 function presets() {
   const box = $('presets');
   box.replaceChildren();
-  const validRules = config.comments.filter(r => r.clip && clips.has(r.clip) && words(r.words).length);
+  const validRules = config.comments.filter(r => words(r.words).length && (r.actions?.voice || (r.actions?.video !== false && clips.has(r.clip))));
   if (!validRules.length) {
-    box.append(el('span', 'section-tip', '暂无已绑定视频的弹幕规则'));
+    box.append(el('span', 'section-tip', '暂无可触发的弹幕规则'));
     return;
   }
   validRules.forEach(r => {
     const msg = words(r.words)[0];
     const btn = el('button');
     btn.type = 'button';
-    btn.title = '触发视频：' + r.clip;
+    btn.title = [r.actions?.video !== false && r.clip, r.actions?.voice && '场控播报'].filter(Boolean).join(' + ');
     btn.append(el('span', 'preset-dot'), el('span', '', msg));
     btn.onclick = () => dispatch('chat', msg);
     box.append(btn);
@@ -758,6 +788,14 @@ function downloadLocal(href, name) {
 function cleanPools(value) {
   return Object.fromEntries(Object.entries(value || {}).filter(([,v])=>Array.isArray(v) && v.every(n=>typeof n==='string')));
 }
+function cleanAction(value) {
+  if (!value || typeof value !== 'object') return undefined;
+  return Object.fromEntries(Object.entries(value).filter(([key,v]) =>
+    ((key === 'video' || key === 'voice') && typeof v === 'boolean') || (key === 'text' && typeof v === 'string' && v.length <= 160)));
+}
+function cleanActions(value) {
+  return Object.fromEntries(Object.entries(value || {}).map(([k,v])=>[k,cleanAction(v)]).filter(([,v])=>v));
+}
 function ruleConfig(value) {
   if (!value || !Array.isArray(value.idle) || !value.idle.length || !Array.isArray(value.comments)) return null;
   const isText = item => typeof item === 'string';
@@ -766,11 +804,12 @@ function ruleConfig(value) {
   return {
     cooldowns: {join:10,...Object.fromEntries(Object.entries(value.cooldowns || {}).filter(([,n])=>Number.isFinite(n) && n>=0))},
     pools: cleanPools(value.pools), gifts: cleanPools(value.gifts),
+    actions: cleanActions(value.actions), giftActions: cleanActions(value.giftActions),
     lines: Object.fromEntries(Object.entries(value.lines || {}).filter(([,v])=>typeof v==='string')),
     likeThreshold: Math.max(1, Math.floor(Number(value.likeThreshold)||10)),
     gift: typeof value.gift==='string'?value.gift:'', share:typeof value.share==='string'?value.share:'',
     idle: [...new Set(value.idle)], join: value.join, follow: value.follow, like: value.like,
-    comments: value.comments.map(({ words, clip, extra, intent }) => ({ words, clip, extra:Array.isArray(extra)?extra.filter(isText):[], intent:isText(intent)?intent:'' }))
+    comments: value.comments.map(({ words, clip, extra, intent, actions }) => ({ words, clip, extra:Array.isArray(extra)?extra.filter(isText):[], intent:isText(intent)?intent:'', actions:cleanAction(actions) }))
   };
 }
 
@@ -825,11 +864,34 @@ function ruleTransfer() {
 }
 
 /* ---------- Rules Configuration View ---------- */
+function outputEditor(settings, update) {
+  const box = el('div','rule-output-editor'), choices = el('div','event-params-row');
+  const line = el('input');
+  line.type = 'text'; line.maxLength = 160;
+  line.setAttribute('aria-label','场控台词');
+  line.placeholder = '默认自动播报，可用 {昵称}、{礼物} 自定义台词';
+  line.value = settings.text; line.hidden = !settings.voice;
+  function change(key, value) {
+    settings = {...settings, [key]:value};
+    update(settings); save(); presets();
+    line.hidden = !settings.voice;
+  }
+  for (const [key, title] of [['video','视频切片'], ['voice','场控播报']]) {
+    const label = el('label','live-check toggle-pill'), check = el('input');
+    check.type = 'checkbox'; check.checked = settings[key];
+    check.onchange = () => change(key,check.checked);
+    label.append(check,el('span','',title)); choices.append(label);
+  }
+  line.onchange = () => change('text',line.value.trim());
+  box.append(choices,line);
+  return box;
+}
+
 function rules() {
   const box = $('rules');
   const header = el('div', 'view-header');
   const headerText = el('div');
-  headerText.append(el('h1', '', '互动规则配置'), el('p', '', '配置待机轮播素材池，以及观众进场、关注、点赞与弹幕关键词的视频响应。'));
+  headerText.append(el('h1', '', '互动规则配置'), el('p', '', '为互动事件选择视频切片、场控播报和回应台词。'));
   const recall = el('button', 'btn-secondary', '待补充问法');
   recall.type = 'button';
   recall.onclick = () => {
@@ -902,7 +964,7 @@ function rules() {
     testBtn.type = 'button';
     testBtn.onclick = () => {
       const triggered = dispatch(item.key);
-      toast(triggered ? '已加入队列：' + triggered : '已触发「' + item.title + '」（仅画面互动）');
+      toast(triggered ? '已调度切片：' + triggered : '已触发「' + item.title + '」');
     };
     top.append(tile, metaText, testBtn);
 
@@ -914,7 +976,7 @@ function rules() {
     cooldown.min = 0;
     cooldown.value = config.cooldowns[item.key] || 0;
     cooldown.onchange = () => { config.cooldowns[item.key] = Math.max(0, Number(cooldown.value) || 0); save(); };
-    cooldownField.append(el('span', '', '冷却（秒）'), cooldown);
+    cooldownField.append(el('span', '', '切片冷却（秒）'), cooldown);
     paramsRow.append(cooldownField);
 
     if (item.key === 'like') {
@@ -932,8 +994,13 @@ function rules() {
       paramsRow.append(countField);
     }
 
+    let refreshGift;
     ctrl.append(
       paramsRow,
+      outputEditor(actionSettings(item.key,config.actions[item.key]), value => {
+        config.actions[item.key] = value;
+        if (refreshGift) refreshGift();
+      }),
       poolEditor(config[item.key], config.pools[item.key], pool => {
         config[item.key] = pool[0] || '';
         config.pools[item.key] = pool.slice(1);
@@ -944,24 +1011,38 @@ function rules() {
       const giftBox = el('div', 'gift-pool-box');
       const giftRow = el('div', 'gift-pool-row');
       const id = el('input');
-      id.placeholder = '输入礼物 ID，配置专属切片池';
-      id.setAttribute('aria-label', '礼物 ID');
-      const edit = el('button', 'btn-secondary btn-sm', '配置专属池');
+      id.placeholder = '礼物名称或 ID，如大火箭';
+      id.maxLength = 60;
+      id.setAttribute('aria-label', '礼物名称或 ID');
+      const known = el('datalist'); known.id = 'rule-gift-keys';
+      const refreshKeys = () => known.replaceChildren(...[...new Set(['大火箭','玫瑰',...Object.keys(config.gifts),...Object.keys(config.giftActions)])].map(k=>new Option(k,k)));
+      refreshKeys(); id.setAttribute('list', known.id);
+      const edit = el('button', 'btn-secondary btn-sm', '配置专属规则');
       edit.type = 'button';
       const slot = el('div', 'gift-pool-slot');
-      edit.onclick = () => {
-        const key = id.value.trim();
-        if (!/^\d+$/.test(key)) {
-          toast('请输入纯数字礼物 ID', 'warn');
-          id.focus();
-          return;
-        }
-        slot.replaceChildren(poolEditor('', config.gifts[key], pool => {
+      let key = '';
+      refreshGift = () => {
+        if (!key) return;
+        const clear = el('button','text-btn danger','恢复通用规则'); clear.type = 'button';
+        clear.onclick = () => {
+          delete config.gifts[key]; delete config.giftActions[key];
+          key = ''; slot.replaceChildren(); refreshKeys(); save();
+        };
+        slot.replaceChildren(el('strong','','专属规则 · ' + key),
+          outputEditor(actionSettings('gift',config.giftActions[key] || config.actions.gift),
+            value => { config.giftActions[key] = value; refreshKeys(); }),
+          el('small','section-tip','专属切片池为空时使用通用礼物池。'),poolEditor('', config.gifts[key], pool => {
           if (pool.length) config.gifts[key] = pool;
           else delete config.gifts[key];
-        }));
+          refreshKeys();
+        }), clear);
       };
-      giftRow.append(id, edit);
+      edit.onclick = () => {
+        const entered = id.value.trim();
+        if (!entered || Object.hasOwn(Object.prototype,entered)) return toast('请输入有效的礼物名称或 ID','warn');
+        key = entered; refreshGift();
+      };
+      giftRow.append(id, known, edit);
       giftBox.append(giftRow, slot);
       ctrl.append(giftBox);
     }
@@ -1022,7 +1103,8 @@ function rules() {
     intent.setAttribute('aria-label', '规则 ' + (i + 1) + ' 回应意图与适用场景');
     intent.value = r.intent || '';
     intent.onchange = () => { r.intent = intent.value; save(); };
-    clipCol.append(intent, poolEditor(r.clip, r.extra, pool => { r.clip = pool[0] || ''; r.extra = pool.slice(1); }));
+    clipCol.append(intent, outputEditor(actionSettings('chat',r.actions), value => { r.actions = value; }),
+      poolEditor(r.clip, r.extra, pool => { r.clip = pool[0] || ''; r.extra = pool.slice(1); }));
 
     const actCol = el('div', 'rule-actions-col');
     const testBtn = el('button', 'btn-secondary btn-sm', '测试');
@@ -1438,7 +1520,7 @@ $('goto-rules').onclick = () => switchTab('rules');
 
 /* ---------- Playback Ownership ---------- */
 const mediaReady = loadDB().catch(() => {});
-const controls = ['play', 'next-clip', 'sound', 'record', 'open-output'];
+const controls = ['play', 'next-clip', 'sound', 'record', 'open-output', 'sim-gift-send'];
 const takePlaybackButton = $('take-playback');
 const handoffNote = $('playback-handoff-note');
 let showObserver = false;
@@ -1455,7 +1537,7 @@ function renderPlaybackOwner() {
 function becomePlaybackOwner() {
   try {
     const saved = JSON.parse(localStorage.getItem('studio.rules.v1'));
-    config = (saved && ruleConfig({ ...defaultConfig, ...saved })) || structuredClone(defaultConfig);
+    config = (saved && ruleConfig({ ...defaultConfig, gift:'', ...saved })) || structuredClone(defaultConfig);
   } catch {}
   if (!config.idle.some(name => clips.has(name))) {
     config.idle = defaultConfig.idle.length ? [...defaultConfig.idle] : [...clips.keys()].slice(0, 1);

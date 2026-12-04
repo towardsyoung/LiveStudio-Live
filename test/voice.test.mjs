@@ -122,6 +122,42 @@ test('首次使用默认 3.0，重启保留已有的 2.0 音色，切换模型�
   assert.equal(switched.configured, false);
 });
 
+test('未开播时大火箭试音按已保存的豆包音色发起一次带情绪的请求，保留直播状态', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'studio-rocket-preview-'));
+  const bridge = new Bridge({});
+  let calls = 0;
+  const speechRequest = async (url, options) => {
+    calls++;
+    assert.match(url, /\/custom_v3\/streaming$/);
+    const body = JSON.parse(options.body);
+    assert.equal(body.model_id, 'doubao-seed-tts-3.0');
+    assert.equal(body.text, '[excited] 哇！感谢建材一哥送的大火箭！');
+    return new Response('{"event":"ready"}\n{"event":"audio","audio":"AQI="}\n' +
+      '{"event":"final","is_final":true,"reason":"TTS_STREAM_FINAL_REASON_CLOSED"}\n');
+  };
+  const service = createApp(bridge, { directory, speechRequest }).listen(0, '127.0.0.1');
+  await once(service, 'listening');
+  t.after(async () => { await new Promise(done => service.close(done)); await rm(directory, { recursive: true }); });
+  const origin = 'http://127.0.0.1:' + service.address().port;
+  const post = (path, body) => fetch(origin + '/api/v1/' + path, { method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const preview = requestedAt => post('debug/voice/rocket', { requestedAt });
+  assert.equal((await preview(Date.now())).status, 409);
+  const cfg = await (await fetch(origin + '/api/v1/voice')).json();
+  assert.equal((await post('voice', { ...cfg, speaker: 'custom_v3', bigGifts: [], key: 'test-key' })).status, 200);
+  assert.equal((await preview(Date.now() - 1500)).status, 410);
+  assert.equal((await preview(undefined)).status, 400);
+  assert.equal((await post('voice/speech', {})).status, 409);
+  assert.equal(calls, 0);
+  const result = await preview(Date.now());
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get('X-Sample-Rate'), '24000');
+  assert.deepEqual(new Uint8Array(await result.arrayBuffer()), new Uint8Array([1, 2]));
+  assert.equal(calls, 1);
+  assert.equal(bridge.status.state, 'idle');
+  assert.equal(bridge.recent.length, 0);
+});
+
 test('语音 HTTP 路由可替换适配器，拒绝旧事件并把播放端取消传到上游', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'studio-voice-'));
   const bridge = new Bridge({});
@@ -171,11 +207,44 @@ test('语音 HTTP 路由可替换适配器，拒绝旧事件并把播放端取�
   assert.equal(calls, 1);
 });
 
+test('实播和模拟使用相同的互动台词、昵称与礼物情绪，模拟不会写入实播事件', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'studio-actions-'));
+  const bridge = new Bridge({});
+  bridge.update({ state:'ready', sessionId:'room-1' });
+  const calls = [];
+  const adapter = { id:'sample', label:'测试', requiresKey:false, sampleRate:24000, defaultSpeaker:'sample',
+    async *synthesize({ text, emotion }) { calls.push({text,emotion}); yield Buffer.from([1,2]); } };
+  const server = createApp(bridge, { directory, speechAdapters:[adapter] }).listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(async () => { await new Promise(done=>server.close(done)); await rm(directory,{recursive:true}); });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const post = (path,body) => fetch(origin+'/api/v1/'+path,{method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  for (const [type, giftName, template, expected, emotion] of [
+    ['gift','大火箭', '', '哇！感谢建材一哥送的大火箭！','excited'],
+    ['gift','玫瑰','谢谢{昵称}送来的{礼物}。','谢谢建材一哥送来的玫瑰。','happy'],
+    ['join','','','欢迎建材一哥来到直播间！','happy'], ['follow','','','谢谢建材一哥的关注！','happy'],
+    ['like','','','谢谢建材一哥的点赞！','happy'], ['share','','','感谢建材一哥分享直播间！','happy'],
+    ['chat','','{昵称}，下班辛苦啦！','建材一哥，下班辛苦啦！','happy']
+  ]) {
+    const event = { type, actor:{name:'建材一哥'}, data:{name:giftName,text:'刚下班'} };
+    const before = bridge.recent.length;
+    assert.equal((await post('debug/voice/interaction',{event,template,requestedAt:Date.now()})).status,200);
+    assert.equal(bridge.recent.length,before);
+    bridge.accept(event,{source:'douyinLive',sessionId:'room-1'});
+    assert.equal((await post('voice/speech',{sessionId:'room-1',eventId:bridge.recent.at(-1).data.eventId,template})).status,200);
+    assert.deepEqual(calls.slice(-2),[{text:expected,emotion},{text:expected,emotion}]);
+  }
+  assert.equal((await post('debug/voice/interaction',{event:{type:'diagnostic'},requestedAt:Date.now()})).status,400);
+  assert.equal((await post('debug/voice/interaction',{event:{type:'join'},requestedAt:Date.now()-1500})).status,410);
+  assert.equal(calls.length,14);
+});
+
 test('语音队列独立于视频，过期开口、关闭后返回和被抢占的流均不播放', async () => {
   const requests = [], sounds = [];
   const GiftVoice = vm.runInNewContext((await readFile(new URL('../voice.js', import.meta.url), 'utf8')) + '\nGiftVoice', {
     Date, AbortController, setTimeout, clearTimeout,
-    fetch: (_url, options) => new Promise(resolve => requests.push({ resolve, signal: options.signal }))
+    fetch: (url, options) => new Promise(resolve => requests.push({ url, resolve, signal: options.signal }))
   });
   const gain = () => ({ gain: { setTargetAtTime() {} }, connect() {}, disconnect() {} });
   const mixer = { voiceGain: gain(), videoGain: gain(), context: { state: 'running', currentTime: 1,
@@ -221,4 +290,40 @@ test('语音队列独立于视频，过期开口、关闭后返回和被抢占�
   assert.equal(sounds.length, 1);
   assert.deepEqual(notes.at(-1), ['slow', '已错过开口时限']);
   voice.disable();
+
+  const preview = () => voice.previewRocket(mixer, voice.settings, Date.now(), msg => notes.push(['preview', msg]));
+  preview();
+  assert.equal(requests[4].url, '/api/v1/debug/voice/rocket');
+  assert.equal(voice.session, null);
+  voice.disable();
+  assert.equal(requests[4].signal.aborted, true);
+  requests[4].resolve(audio());
+  await later();
+  assert.equal(sounds.length, 1);
+
+  enable();
+  preview();
+  feed(gift('real-during-preview'));
+  assert.equal(requests[5].signal.aborted, true);
+  assert.equal(requests[6].url, '/api/v1/voice/speech');
+  requests[5].resolve(audio());
+  requests[6].resolve(audio());
+  await later();
+  assert.equal(sounds.length, 2);
+  assert.equal(voice.session, 'room-1');
+  voice.disable();
+
+  const simulate = (event) => voice.simulate(event, mixer, voice.settings, msg => notes.push([event.eventId,msg]), '');
+  simulate(gift('sample-expired', 2000));
+  assert.equal(requests.length,7);
+  simulate(gift('sample'));
+  simulate(gift('sample-waiting'));
+  assert.equal(requests[7].url,'/api/v1/debug/voice/interaction');
+  voice.stopSimulation();
+  assert.equal(requests[7].signal.aborted,true);
+  assert.equal(voice.waiting,null);
+  requests[7].resolve(audio());
+  await later();
+  assert.equal(sounds.length,2);
+  assert.equal(requests.length,8);
 });
