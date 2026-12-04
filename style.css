@@ -2489,6 +2489,14 @@ dialog::backdrop {
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
+.chip-btn[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.chip-btn[aria-pressed="true"]::before {
+  background: var(--accent);
+}
 
 .live-card :is(input:not([type=checkbox]), select) {
   color: var(--text-primary);

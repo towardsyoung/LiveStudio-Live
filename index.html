@@ -103,11 +103,11 @@
           <div class="stage-hud stage-hud-right" aria-hidden="true" id="stage-status">准备播放</div>
 
           <div id="room" class="room">
-            <video id="video" muted playsinline preload="auto" poster="assets/待机（15 秒）.jpg"></video>
+            <video id="video" muted playsinline preload="auto"></video>
             <div class="shade"></div>
             <div class="room-top">
               <div class="profile">
-                <img src="assets/待机（15 秒）.jpg" alt="">
+                <img alt="">
                 <div><strong>小羽</strong><small id="liked"></small></div>
                 <button id="follow">关注</button>
               </div>
@@ -332,8 +332,10 @@
             <p id="live-error" class="live-feedback"></p>
             <div class="live-control-row live-arm-row">
               <button type="button" id="live-arm" class="btn-primary">启用自动插播</button>
+              <button type="button" id="voice-arm" class="chip-btn" aria-pressed="false" disabled>启用语音场控</button>
               <label class="live-check"><input type="checkbox" id="live-join"><span>允许进场插播</span></label>
             </div>
+            <p id="voice-state" class="live-feedback" role="status"></p>
           </div>
         </article>
       </div>
@@ -390,6 +392,21 @@
         </div>
 
         <aside class="live-side">
+          <article class="panel live-card">
+            <div class="live-card-head"><h2>画外场控</h2></div>
+            <div class="live-card-body">
+              <div class="model-form-grid">
+                <label class="field"><span class="field-label">音色 ID</span><input id="voice-speaker" maxlength="128" value="multi_female_tuanzi_v3_uranus_bigtts"></label>
+                <label class="field"><span class="field-label">语音模型</span><select id="voice-provider" disabled><option value="doubao-v3">豆包语音合成 3.0</option></select></label>
+                <label class="field span-2"><span class="field-label">语音 API Key</span><input type="password" id="voice-key" maxlength="512" autocomplete="off" placeholder="留空保留已保存的密钥"></label>
+                <label class="field span-2"><span class="field-label">大礼物 ID 或名称</span><input id="voice-gifts" value="大火箭" placeholder="多个礼物用逗号分隔"></label>
+                <label class="field"><span class="field-label">场控音量（%）</span><input id="voice-volume" type="number" min="0" max="100" value="90"></label>
+                <label class="field"><span class="field-label">原声压低（%）</span><input id="voice-duck" type="number" min="0" max="100" value="45"></label>
+              </div>
+              <div class="model-actions-row"><button type="button" id="voice-save" class="btn-primary" disabled>保存场控设置</button></div>
+              <p id="voice-config-state" class="live-feedback" role="status"></p>
+            </div>
+          </article>
           <article class="panel live-card live-model-card">
             <div class="live-card-head">
               <h2>语义匹配模型设置</h2>
@@ -485,9 +502,11 @@
     </style>
     <canvas width="720" height="1280" aria-label="LiveStudio 竖屏输出画面"></canvas>
   </template>
+  <script id="demo-catalog" type="application/json">null</script>
   <script src="app.js"></script>
   <script src="audience.js"></script>
   <script src="recorder.js"></script>
+  <script src="voice.js"></script>
   <script src="interaction.js"></script>
 </body>
 </html>

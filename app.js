@@ -43,19 +43,23 @@ const names = [
   '待机（15 秒）', '待机（4 秒）', '欢迎（3 秒）', '谢谢关注（3 秒）',
   '你猜啊（3 秒）', '看手机（4 秒）', '来了坐会吧（4 秒）', '我 00 后的哦（3 秒）', '辛苦了，歇一会（5 秒）'
 ];
-const clips = new Map(names.map(name => [name, { url: name + '.mp4', poster: 'assets/' + name + '.jpg' }]));
-const clipMeta = new Map(names.map(name => [name, { builtin: true, duration: null }]));
+const builtinMedia = JSON.parse($('demo-catalog').textContent) ??
+  names.map(name => ({ name, url: name + '.mp4', poster: 'assets/' + name + '.jpg' }));
+const clips = new Map(builtinMedia.map(({ name, url, poster }) => [name, { url, poster }]));
+const clipMeta = new Map(builtinMedia.map(({ name }) => [name, { builtin: true, duration: null }]));
+const standbys = builtinMedia.filter(clip => clip.name.startsWith('待机')).map(clip => clip.name);
+const builtinPreset = name => clips.has(name) ? name : '';
 
 const defaultConfig = {
-  idle: names.slice(0, 2),
+  idle: standbys.length ? standbys : [...clips.keys()],
   pools: {}, lines: {}, cooldowns:{join:10}, gift: '', share: '', likeThreshold: 10, gifts: {},
-  join: names[2],
-  follow: names[3],
+  join: builtinPreset('欢迎（3 秒）'),
+  follow: builtinPreset('谢谢关注（3 秒）'),
   like: '',
   comments: [
-    { words: '你是不是AI，主播是AI吗，你是AI吗', clip: names[4] },
-    { words: '你多大了，几岁了', clip: names[7] },
-    { words: '刚下班，好累', clip: names[8] }
+    { words: '你是不是AI，主播是AI吗，你是AI吗', clip: builtinPreset('你猜啊（3 秒）') },
+    { words: '你多大了，几岁了', clip: builtinPreset('我 00 后的哦（3 秒）') },
+    { words: '刚下班，好累', clip: builtinPreset('辛苦了，歇一会（5 秒）') }
   ]
 };
 
@@ -125,6 +129,9 @@ function toast(message, tone = 'info') {
 
 /* ---------- Playback, Queue & Transport ---------- */
 const video = $('video');
+const firstCover = clips.get(defaultConfig.idle[0])?.poster;
+if (firstCover) video.poster = firstCover;
+document.querySelector('#room .profile img').src = firstCover || 'assets/fans/wanfeng.jpg';
 const queue = [];
 const failed = new Set();
 let active = '', response = false, paused = false, seq = 0, lastIdle = '', followed = false;
@@ -214,7 +221,7 @@ function playbackUI() {
   $('play').setAttribute('aria-label', $('play').title);
 
   $('sound').innerHTML = icon(monitorMuted ? 'mute' : 'sound');
-  $('sound').title = monitorMuted ? '开启声音' : '静音';
+  $('sound').title = monitorMuted ? '开启素材原声' : '静音素材原声';
   $('sound').setAttribute('aria-label', $('sound').title);
 
   renderQueue();
@@ -707,11 +714,15 @@ function makeThumb(name, cls) {
     return placeholder;
   }
   const node = el(c.poster ? 'img' : 'video', cls);
-  node.src = c.poster || c.url;
-  if (c.poster) node.alt = '';
+  if (c.poster) {
+    node.alt = '';
+    node.src = c.poster;
+  }
   else {
     node.muted = true;
+    node.playsInline = true;
     node.preload = 'metadata';
+    node.src = c.url.startsWith('/demo/') ? c.url + '#t=0.05' : c.url;
   }
   return node;
 }
@@ -1113,10 +1124,20 @@ function refreshImportedClips() {
         return;
       }
       for (const [name, meta] of clipMeta) {
-        if (meta.builtin) continue;
-        URL.revokeObjectURL(clips.get(name).url);
-        clips.delete(name);
-        clipMeta.delete(name);
+        if (!meta.builtin) URL.revokeObjectURL(clips.get(name).url);
+      }
+      clips.clear();
+      clipMeta.clear();
+      const reserved = new Set([...imported.keys(), ...builtinMedia.map(clip => clip.name)]);
+      for (const { name, url, poster } of builtinMedia) {
+        let label = name;
+        let alias = name + '（内置）';
+        for (let i = 2; reserved.has(alias); i++) alias = name + '（内置 ' + i + '）';
+        // Existing imported clips keep their names and saved rule bindings.
+        if (imported.has(name) || getClipRefs(alias).length || Object.hasOwn(config.lines, alias)) label = alias;
+        reserved.add(label);
+        clips.set(label, { url, poster });
+        clipMeta.set(label, { builtin: true, duration: null });
       }
       for (const [name, file] of imported) {
         clips.set(name, { url: URL.createObjectURL(file) });
@@ -1316,10 +1337,7 @@ function media() {
     thumbBtn.setAttribute('aria-label', '预览播放 ' + name);
     thumbBtn.onclick = () => openMediaPreview(name);
 
-    const mediaEl = el(c.poster ? 'img' : 'video');
-    mediaEl.src = c.poster || c.url;
-    if (c.poster) mediaEl.alt = '';
-    else { mediaEl.muted = true; mediaEl.preload = 'metadata'; }
+    const mediaEl = makeThumb(name);
 
     const srcTag = el('span', 'media-source-tag' + (meta.builtin ? '' : ' is-local'), meta.builtin ? '内置' : '本地导入');
     const durTag = el('span', 'media-duration-tag', meta.duration ? formatTime(meta.duration) : '--:--');
@@ -1439,6 +1457,9 @@ function becomePlaybackOwner() {
     const saved = JSON.parse(localStorage.getItem('studio.rules.v1'));
     config = (saved && ruleConfig({ ...defaultConfig, ...saved })) || structuredClone(defaultConfig);
   } catch {}
+  if (!config.idle.some(name => clips.has(name))) {
+    config.idle = defaultConfig.idle.length ? [...defaultConfig.idle] : [...clips.keys()].slice(0, 1);
+  }
   playbackOwner = true;
   paused = false;
   failed.clear();

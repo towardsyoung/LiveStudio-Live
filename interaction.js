@@ -28,6 +28,36 @@
   let armedAt = 0;
   let status = { state: 'idle' };
   let pendingRender = false;
+  const voice = new GiftVoice();
+  let voiceSettings, voiceOpening, voiceRevision = 0;
+  let voiceOwner = playbackOwner;
+
+  function closeVoice(message = '') {
+    voiceRevision++;
+    voiceOpening = null;
+    voice.disable();
+    report('voice-state', message);
+  }
+
+  function displayVoice(settings) {
+    voiceSettings = settings;
+    voice.configure(settings);
+    $('voice-provider').replaceChildren(...settings.providers.map(p => new Option(p.label, p.id)));
+    $('voice-provider').value = settings.provider;
+    $('voice-speaker').value = settings.speaker;
+    $('voice-gifts').value = settings.bigGifts.join('，');
+    $('voice-volume').value = settings.volume;
+    $('voice-duck').value = settings.duck;
+    $('voice-key').value = '';
+    $('voice-key').disabled = !settings.providers.find(p => p.id === settings.provider)?.requiresKey;
+    $('voice-key').placeholder = settings.hasKey ? '留空保留已保存的密钥' : '填写语音 API Key';
+    report('voice-config-state', settings.configured ? '场控设置已保存。' : '请填写语音服务商的 API Key。');
+    renderControls();
+  }
+
+  function loadVoiceSettings() {
+    return api('/voice').then(displayVoice).catch(error => report('voice-config-state', error.message));
+  }
 
   function readBinding() {
     try {
@@ -64,6 +94,7 @@
 
   function setStatus(next) {
     if (next.state !== 'ready' || next.sessionId !== status.sessionId) {
+      closeVoice();
       likeCount=0;giftGroups.clear();
       armLive(null);
       armedAt = 0;
@@ -78,8 +109,8 @@
     $('live-env-label').textContent = isLocal ? (online ? '本机服务在线' : '本机服务未连接') : '本地离线';
     $('live-owner-note').textContent = !isLocal ? '文件模式支持模拟与迁移。启动本机服务后可连接抖音。' :
       playbackOwner ? '此标签负责播放与竖屏输出' : '此标签可观察和识别主播。要绑定或连接，请在工作台点击「在此播放」。';
-    $('live-mode').textContent = armed ? '自动插播已启用' : '只观察';
-    $('live-mode').classList.toggle('is-armed', armed);
+    $('live-mode').textContent = armed ? '自动插播已启用' : voice.session ? '语音场控已启用' : '只观察';
+    $('live-mode').classList.toggle('is-armed', armed || Boolean(voice.session));
     $('live-state').textContent = states[status.state] || states.idle;
     $('live-state').dataset.state = status.state;
     $('live-room-id').textContent = status.roomId || (status.state === 'ready' ? '待确认' : '—');
@@ -102,6 +133,12 @@
     $('live-auto').disabled = !playbackOwner;
     $('live-arm').disabled = !canConnect || status.state !== 'ready';
     $('live-arm').textContent = armed ? '关闭自动插播' : '启用自动插播';
+    const voiceOn = Boolean(voice.session || voiceOpening);
+    $('voice-arm').textContent = voiceOn ? '关闭语音场控' : '启用语音场控';
+    $('voice-arm').setAttribute('aria-pressed', String(voiceOn));
+    $('voice-arm').disabled = !canConnect || status.state !== 'ready' || !voiceSettings?.configured;
+    $('voice-arm').title = voiceSettings?.configured ? '独立于视频自动插播' : '请先完成画外场控的模型设置';
+    $('voice-provider').disabled = $('voice-save').disabled = !canConnect || !voiceSettings;
     $('live-join').disabled = !playbackOwner;
     $('live-binding').textContent = binding ? '已绑定 ' + binding.anchorName + ' · ' + binding.lookupId : '尚未绑定主播';
     $('live-candidate').hidden = !candidate;
@@ -191,6 +228,45 @@
     report('jev-status','切换供应商后请填写对应的模型 ID 和密钥');
   };
   if(isLocal) modelAction(async()=>displayModel(await api('/model')));
+  if (!isLocal) report('voice-config-state', '启动本机服务后可配置语音场控。');
+  $('voice-provider').onchange = () => {
+    const next = voiceSettings.providers.find(p => p.id === $('voice-provider').value);
+    const saved = next.id === voiceSettings.provider;
+    $('voice-speaker').value = saved ? voiceSettings.speaker : next.defaultSpeaker;
+    $('voice-key').value = '';
+    $('voice-key').placeholder = saved && voiceSettings.hasKey ? '留空保留已保存的密钥' : '填写此模型的 API Key';
+    $('voice-key').disabled = !next.requiresKey;
+  };
+  $('voice-save').onclick = async () => {
+    if (!playbackOwner || !voiceSettings) return;
+    try {
+      const provider = $('voice-provider').value;
+      const settings = await api('/voice', { provider, speaker: $('voice-speaker').value.trim(),
+        bigGifts: $('voice-gifts').value.split(/[,，、\n]/).map(v => v.trim()).filter(Boolean),
+        volume: $('voice-volume').valueAsNumber, duck: $('voice-duck').valueAsNumber,
+        key: $('voice-key').value || undefined });
+      if (provider !== voiceSettings.provider || !settings.configured) closeVoice();
+      displayVoice(settings);
+    } catch (error) { report('voice-config-state', error.message); }
+  };
+  $('voice-arm').onclick = async () => {
+    if (voice.session || voiceOpening) { closeVoice('语音场控已关闭'); renderControls(); return; }
+    if (!playbackOwner || !online || status.state !== 'ready' || !voiceSettings?.configured) return;
+    const revision = ++voiceRevision;
+    voiceOpening = status.sessionId;
+    renderControls();
+    try {
+      await studioSound.resume();
+      if (revision !== voiceRevision) return;
+      const mixer = studioSound.mixer();
+      mixer.context.onstatechange = () => {
+        if (voice.session && mixer.context.state !== 'running') { closeVoice('音频输出已暂停，场控已关闭'); renderControls(); }
+      };
+      voice.enable(voiceOpening, mixer, voiceSettings);
+      report('voice-state', '场控已启用，礼物到达时独立播报。');
+    } catch { if (revision === voiceRevision) closeVoice('音频输出不可用，请重试'); }
+    finally { if (revision === voiceRevision) voiceOpening = null; renderControls(); }
+  };
   if(!isLocal) {
     for(const id of ['jev-save','jev-test','jev-ping','miss-refresh']) $(id).disabled=true;
     report('jev-status','启动本机工作台服务后可配置语义匹配');
@@ -246,6 +322,12 @@
     if (!row || historical || frame !== 'interaction') return;
     status.lastEventAt = event.receivedAt;
     $('live-last-event').textContent = time(event.receivedAt);
+    if (playbackOwner && status.state === 'ready' && status.sessionId === event.sessionId) {
+      voice.accept(event, message => {
+        (row.voiceSteps ??= []).push({ message, at: new Date().toISOString() });
+        scheduleRender();
+      });
+    }
     if(!playbackOwner || status.sessionId !== event.sessionId || interactionExpiry(event)<=Date.now()) return;
     if(event.type==='chat' && !match.clipName){
       row.outcome='pending';
@@ -313,6 +395,10 @@
       detail.append(el('p', '', '规则 ' + (types[row.match.rule] || row.match.rule || '—')),
         el('p', '', '素材 ' + (row.match.clipName || '—')));
       if(event.type==='gift') detail.append(el('p','', '礼物 '+(event.data.name || '')+' · ID '+(event.data.giftId || '未知')));
+      if (row.voiceSteps) {
+        head.lastElementChild.textContent = '切片：' + (results[row.outcome] || row.outcome) + ' · 场控：' + row.voiceSteps.at(-1).message;
+        for (const step of row.voiceSteps) detail.append(el('p', '', time(step.at, true) + ' 场控 · ' + step.message));
+      }
       if(row.model) detail.append(el('p','',row.model));
       if (event.receivedAt) detail.append(el('p', '', '收到 ' + time(event.receivedAt, true)));
       for (const step of row.steps) detail.append(el('p', '', time(step.at, true) + ' ' + results[step.result]));
@@ -348,7 +434,11 @@
   });
 
   window.addEventListener('studio-interaction-visible', scheduleRender);
+  window.addEventListener('studio-owner-released', () => closeVoice());
+  window.addEventListener('pagehide', () => closeVoice());
   window.addEventListener('studio-owner', () => {
+    if (!voiceOwner && playbackOwner && online) loadVoiceSettings();
+    voiceOwner = playbackOwner;
     binding = readBinding() || binding;
     $('live-auto').checked = binding?.autoWatch ?? true;
     renderControls();
@@ -409,6 +499,8 @@
     if (binding.autoWatch && online && status.state === 'idle') connect(binding.lookupId, 'watch');
   };
   $('live-stop').onclick = async () => {
+    closeVoice();
+    renderControls();
     try { await api('/live/disconnect', {}); } catch (error) { report('live-feedback', error.message); }
   };
   $('live-arm').onclick = () => {
@@ -502,6 +594,7 @@
       online = true;
       readySnapshot = true;
       setStatus(snapshot);
+      loadVoiceSettings();
       for (const entry of snapshot.recent) ingest(entry.data, entry.event, true);
       heartbeat();
       autoWatch();

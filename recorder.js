@@ -1,5 +1,32 @@
 "use strict";
 
+// One media-element source feeds both the Chrome output and the recorder.
+const studioSound = (() => {
+  let context, mix, videoGain, voiceGain;
+  function resume() {
+    context ??= new AudioContext();
+    return context.resume();
+  }
+  function mixer() {
+    if (!mix) {
+      const source = context.createMediaElementSource(video);
+      mix = context.createGain();
+      videoGain = context.createGain();
+      voiceGain = context.createGain();
+      monitorGain = context.createGain();
+      monitorGain.gain.value = monitorMuted ? 0 : 1;
+      source.connect(videoGain);
+      videoGain.connect(monitorGain).connect(context.destination);
+      videoGain.connect(mix);
+      voiceGain.connect(context.destination);
+      voiceGain.connect(mix);
+      video.muted = false;
+    }
+    return { context, mix, videoGain, voiceGain };
+  }
+  return { resume, mixer };
+})();
+
 // Composite the room at a fixed resolution while the operator uses the workbench.
 (() => {
   const width = 720, height = 1280;
@@ -8,7 +35,7 @@
   const localImages = new Map(), decodedImages = new Map();
   const overlayNodes = ['.room-top', '.room-tags', '.room-campaign', '.chat-area', '.room-bottom', '#rank-sheet', '#room-menu'].map(s => room.querySelector(s));
   let filesReady = location.protocol !== 'file:';
-  let audio, source, session;
+  let session;
 
   function note(text) {
     $('record-result').hidden = false;
@@ -193,23 +220,9 @@
     };
   }
 
-  async function connectAudio() {
-    if (!source) {
-      source = audio.createMediaElementSource(video);
-      monitorGain = audio.createGain();
-      monitorGain.gain.value = monitorMuted ? 0 : 1;
-      source.connect(monitorGain).connect(audio.destination);
-      video.muted = false;
-    }
-    await audio.resume();
-    const out = audio.createMediaStreamDestination();
-    source.connect(out);
-    return out;
-  }
-
   function reset(run) {
     cancelAnimationFrame(run.frame);
-    if (run.out) source.disconnect(run.out);
+    if (run.out) studioSound.mixer().mix.disconnect(run.out);
     run.stream?.getTracks().forEach(t => t.stop());
     run.out?.stream.getTracks().forEach(t => t.stop());
     session = null;
@@ -246,10 +259,11 @@
     button.disabled=true;
     try {
       button.lastElementChild.textContent='准备录制…';
-      audio ??= new AudioContext();
-      await audio.resume();
+      await studioSound.resume();
       await prepareMedia();
-      run.out = await connectAudio();
+      const { context, mix } = studioSound.mixer();
+      run.out = context.createMediaStreamDestination();
+      mix.connect(run.out);
       if (video.readyState < 2) {
         await new Promise((resolve,reject) => {
           const ready=()=>{clearTimeout(timer);resolve()};
@@ -277,7 +291,7 @@
       }
       if (!run.recorder) throw Error('浏览器缺少可用的视频编码器，请换用 Chrome 或 Safari。');
       button.classList.add('recording');button.disabled=false;
-      note('正在录制直播间画面和素材原声');
+      note('正在录制直播间画面、素材原声和已开启的场控语音');
       const began=performance.now();
       let lastFrame=-Infinity, lastSecond=-1;
       function tick(now) {

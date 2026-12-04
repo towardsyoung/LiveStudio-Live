@@ -1,32 +1,15 @@
-import { mkdirSync, chmodSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-
 const defaults = { protocol:'decisions', endpoint:'https://api.b.ai/v1/decisions', enabled: false, model: 'jev-1.13.0', threshold: 0.8, timeout: 2500, key: '' };
 
-export function decisionRoutes(app, { directory = join(homedir(), '.livestudio-live'), request = fetch } = {}) {
-  let database;
+export function decisionRoutes(app, store, { request = fetch } = {}) {
   let pending = 0;
-  async function store() {
-    const { DatabaseSync } = await import('node:sqlite');
-    if (!database) {
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const file = join(directory, 'interaction.sqlite');
-      database = new DatabaseSync(file);
-      chmodSync(file, 0o600);
-      database.exec(`CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, value TEXT);
-        CREATE TABLE IF NOT EXISTS misses(term TEXT PRIMARY KEY, sample TEXT, hits INTEGER, last TEXT, hidden INTEGER DEFAULT 0)`);
-    }
-    return database;
-  }
   function settings(db) {
     const raw = db.prepare('SELECT value FROM settings WHERE id=1').get();
     return raw ? {...defaults,...JSON.parse(raw.value)} : defaults;
   }
   function publicSettings({key, ...rest}) { return {...rest, hasKey: Boolean(key)}; }
-  app.get('/api/v1/model', async (_req,res) => res.json(publicSettings(settings(await store()))));
+  app.get('/api/v1/model', (req,res) => res.json(publicSettings(settings(store(req)))));
   app.post('/api/v1/model', async (req,res) => {
-    const db = await store();
+    const db = store(req);
     const {enabled,model,threshold,timeout,key} = req.body ?? {};
     const previous = settings(db);
     const { protocol = previous.protocol, endpoint = previous.endpoint } = req.body ?? {};
@@ -46,11 +29,11 @@ export function decisionRoutes(app, { directory = join(homedir(), '.livestudio-l
     db.prepare('INSERT OR REPLACE INTO settings VALUES(1,?)').run(JSON.stringify(next));
     res.json(publicSettings(next));
   });
-  app.get('/api/v1/misses', async (_req,res) => res.json((await store()).prepare(
+  app.get('/api/v1/misses', (req,res) => res.json(store(req).prepare(
     'SELECT term,sample,hits,last FROM misses WHERE hidden=0 ORDER BY hits DESC,last DESC LIMIT 100').all()));
   app.post('/api/v1/misses/hide', async (req,res) => {
     if (typeof req.body?.term !== 'string') return res.sendStatus(400);
-    (await store()).prepare('UPDATE misses SET hidden=1 WHERE term=?').run(req.body.term);
+    store(req).prepare('UPDATE misses SET hidden=1 WHERE term=?').run(req.body.term);
     res.json({ok:true});
   });
   app.post('/api/v1/decide', async (req,res) => {
@@ -60,7 +43,7 @@ export function decisionRoutes(app, { directory = join(homedir(), '.livestudio-l
         new Set(rules.map(r=>r.id)).size !== rules.length) {
       return res.status(400).json({error:{message:'请输入 1 至 500 字的弹幕，候选规则最多 254 条且 ID 必须唯一有效'}});
     }
-    const db = await store();
+    const db = store(req);
     const cfg = settings(db);
     function miss() {
       const term=text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu,'');

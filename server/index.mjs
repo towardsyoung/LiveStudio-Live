@@ -1,4 +1,7 @@
 import { decisionRoutes } from './decisions.mjs';
+import { settingsStore } from './settings-store.mjs';
+import { voiceRoutes } from './voice.mjs';
+import { demoMediaRoutes } from './demo-media.mjs';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -7,7 +10,7 @@ import { eventTypes } from './events.mjs';
 import { DouyinLiveProvider, parseTarget } from './providers/douyin-live.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const frontend = new Set(['index.html', 'style.css', 'app.js', 'audience.js', 'interaction.js', 'recorder.js', '使用说明.txt']);
+const frontend = new Set(['index.html', 'style.css', 'app.js', 'audience.js', 'interaction.js', 'recorder.js', 'voice.js', '使用说明.txt']);
 
 export function createApp(bridge, options) {
   const app = express();
@@ -90,9 +93,11 @@ export function createApp(bridge, options) {
     });
   }
 
-  decisionRoutes(app, options);
+  const store = settingsStore(options?.directory);
+  decisionRoutes(app, store, options);
+  voiceRoutes(app, bridge, store, options);
   app.use('/api/v1', (_req, res) => error(res, 404, 'not_found', '接口不存在'));
-  app.get('/', (_req, res) => res.sendFile('index.html', { root }));
+  demoMediaRoutes(app, root, options?.demoDirectory);
   app.get('/assets/fans/:name', (req, res, next) => {
     const { name } = req.params;
     if (!/^[a-z0-9-]+\.jpg$/i.test(name)) return next();

@@ -59,4 +59,4 @@ https://trust.douyin.com/article/2781758768696590?channel=safety&enter_from=chan
 七、项目文件
 
 index.html 是入口和输出窗口模板。app.js 管理播放、素材、规则与输出窗口。style.css 是工作台与直播间样式。audience.js 管理模拟观众互动，recorder.js 合成并导出工作台录像。interaction.js 管理实时互动页面，server/ 提供本机 HTTP、SSE 与采集适配。npm test 运行本机接口和模拟上游验证。
-demo/ 保存公开演示视频、封面与头像。项目原有的根目录 MP4 和 assets/ 属于本机素材，服务优先使用同名的本机文件。在 HTTP 入口播放与录制无需 Python。需要在 file:// 旧入口录制时，可用完整旧素材包和 python3 build_record_media.py 生成本机离线录制素材。
+demo/ 自带 9 段主播人物视频。在 demo/ 顶层新增或替换视频，刷新工作台即可读取。demo/assets/ 可放同名 JPG 封面。保留原文件名可沿用互动规则。在 HTTP 入口播放与录制无需 Python。需要在 file:// 旧入口录制时，可用完整旧素材包和 python3 build_record_media.py 生成本机离线录制素材。
