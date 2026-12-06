@@ -54,7 +54,7 @@
     </nav>
 
     <div class="topbar-actions">
-      <span class="env-pill" title="纯浏览器本地运行，无需连接远程服务器">
+      <span class="env-pill" id="env-pill" data-status="offline" title="纯浏览器本地运行，无需连接远程服务器">
         <span class="status-dot"></span>
         <span id="live-env-label">本地离线</span>
       </span>
@@ -161,7 +161,7 @@
               </section>
             </div>
           </div>
-          <button type="button" id="exit-view" class="btn-secondary">退出观众视角</button>
+          <button type="button" id="exit-view" class="btn-secondary"><span>退出观众视角</span><kbd>Esc</kbd></button>
         </div>
 
         <div class="transport-wrap">
@@ -204,7 +204,7 @@
               <span class="panel-icon" data-icon="bolt"></span>
               <h2>事件模拟器</h2>
             </div>
-            <span class="shortcut-hint" title="键盘未在输入框内时，按 1 / 2 / 3 快速触发互动">快捷键 1·2·3</span>
+            <span class="shortcut-hint" title="键盘未在输入框内时，按 1 / 2 / 3 / 4 快速触发互动">快捷键 1·2·3·4</span>
           </header>
           <div class="controls">
             <div class="section-row">
@@ -231,7 +231,8 @@
                 <small class="quick-target" data-target-for="like">待读取</small>
               </button>
               <button type="button" data-event="share">
-                <span class="tile mint"><i data-icon="share"></i></span>
+                <kbd>4</kbd>
+                <span class="tile sky"><i data-icon="share"></i></span>
                 <span class="quick-name">分享直播间</span>
                 <small class="quick-target" data-target-for="share">待读取</small>
               </button>
@@ -242,8 +243,8 @@
               <input id="sim-gift-sender" value="建材一哥" maxlength="40" required aria-label="送礼观众昵称" title="送礼观众昵称">
               <input id="sim-gift-name" value="大火箭" list="sim-gift-names" maxlength="60" required aria-label="礼物名称" title="选择或输入礼物名称">
               <datalist id="sim-gift-names"><option value="大火箭"></option><option value="玫瑰"></option><option value="小心心"></option></datalist>
-              <input id="sim-gift-id" placeholder="礼物 ID（选填）" maxlength="40" aria-label="模拟礼物 ID">
-              <button type="submit" class="chip-btn" id="sim-gift-send">模拟送礼</button>
+              <input id="sim-gift-id" placeholder="ID（选填）" maxlength="40" aria-label="模拟礼物 ID" title="模拟礼物 ID（选填）">
+              <button type="submit" class="btn-secondary btn-sm" id="sim-gift-send">模拟送礼</button>
             </form>
             <div class="section-row" id="sim-voice-feedback" hidden>
               <p id="sim-voice-state" class="live-feedback" role="status"></p>
@@ -282,6 +283,7 @@
             </div>
           </header>
           <ol id="logs" aria-live="polite"></ol>
+          <p id="logs-empty" class="log-empty">暂无互动记录，可通过上方模拟器或快捷键 1–4 触发测试。</p>
           <footer class="log-footer">
             <span><b></b> 实时监听互动事件</span>
             <span id="log-stats">最近 0 条</span>
@@ -346,7 +348,7 @@
               <dt>房间动态</dt><dd id="live-room-info">—</dd>
               <dt>最近事件</dt><dd id="live-last-event">—</dd>
             </dl>
-            <p id="live-error" class="live-feedback"></p>
+            <p id="live-error" class="live-feedback is-error"></p>
             <div class="live-control-row live-arm-row">
               <button type="button" id="live-arm" class="btn-primary">启用自动插播</button>
               <button type="button" id="voice-arm" class="chip-btn" aria-pressed="false" disabled>启用语音场控</button>
@@ -412,18 +414,26 @@
 
         <aside class="live-side">
           <article class="panel live-card">
-            <div class="live-card-head"><h2>画外场控</h2></div>
+            <div class="live-card-head">
+              <h2>画外场控</h2>
+              <button type="button" id="voice-preview-inline" class="btn-secondary btn-sm" title="试听建材一哥送大火箭的感谢语">大火箭试音</button>
+            </div>
             <div class="live-card-body">
-              <div class="model-form-grid">
-                <label class="field"><span class="field-label">音色 ID</span><input id="voice-speaker" maxlength="128" value="multi_female_tuanzi_v3_uranus_bigtts"></label>
-                <label class="field"><span class="field-label">语音模型</span><select id="voice-provider" disabled><option value="doubao-v3">豆包语音合成 3.0</option></select></label>
-                <label class="field span-2"><span class="field-label">语音 API Key</span><input type="password" id="voice-key" maxlength="512" autocomplete="off" placeholder="留空保留已保存的密钥"></label>
-                <label class="field span-2"><span class="field-label">大礼物 ID 或名称</span><input id="voice-gifts" value="大火箭" placeholder="多个礼物用逗号分隔"></label>
-                <label class="field"><span class="field-label">场控音量（%）</span><input id="voice-volume" type="number" min="0" max="100" value="90"></label>
-                <label class="field"><span class="field-label">原声压低（%）</span><input id="voice-duck" type="number" min="0" max="100" value="45"></label>
-              </div>
-              <div class="model-actions-row"><button type="button" id="voice-save" class="btn-primary" disabled>保存场控设置</button></div>
               <p id="voice-config-state" class="live-feedback" role="status"></p>
+              <details class="pool-disclosure live-disclosure" id="voice-config-disclosure">
+                <summary class="pool-summary"><span>语音模型、密钥与音量参数</span></summary>
+                <div class="live-disclosure-body">
+                  <div class="model-form-grid">
+                    <label class="field"><span class="field-label">音色 ID</span><input id="voice-speaker" maxlength="128" value="multi_female_tuanzi_v3_uranus_bigtts"></label>
+                    <label class="field"><span class="field-label">语音模型</span><select id="voice-provider" disabled><option value="doubao-v3">豆包语音合成 3.0</option></select></label>
+                    <label class="field span-2"><span class="field-label">语音 API Key</span><input type="password" id="voice-key" maxlength="512" autocomplete="off" placeholder="留空保留已保存的密钥"></label>
+                    <label class="field span-2"><span class="field-label">大礼物 ID 或名称</span><input id="voice-gifts" value="大火箭" placeholder="多个礼物用逗号分隔"></label>
+                    <label class="field"><span class="field-label">场控音量（%）</span><input id="voice-volume" type="number" min="0" max="100" value="90"></label>
+                    <label class="field"><span class="field-label">原声压低（%）</span><input id="voice-duck" type="number" min="0" max="100" value="45"></label>
+                  </div>
+                  <div class="model-actions-row"><button type="button" id="voice-save" class="btn-primary" disabled>保存场控设置</button></div>
+                </div>
+              </details>
             </div>
           </article>
           <article class="panel live-card live-model-card">
@@ -432,44 +442,49 @@
               <label class="live-check toggle-pill"><input type="checkbox" id="jev-enabled"><span>未命中时调用</span></label>
             </div>
             <div class="live-card-body">
-              <div class="model-form-grid">
-                <label class="field">
-                  <span class="field-label">供应商接口协议</span>
-                  <select id="model-protocol">
-                    <option value="decisions">Decisions API（如 B.AI）</option>
-                    <option value="chat">OpenAI 兼容 · Chat Completions</option>
-                  </select>
-                </label>
-                <label class="field">
-                  <span class="field-label">模型 ID</span>
-                  <input id="jev-model" value="jev-1.13.0" placeholder="填写供应商提供的模型 ID">
-                </label>
-                <label class="field span-2">
-                  <span class="field-label">供应商接口地址</span>
-                  <input type="url" id="model-endpoint" value="https://api.b.ai/v1/decisions">
-                </label>
-                <label class="field span-2">
-                  <span class="field-label">API Key</span>
-                  <input type="password" id="jev-key" autocomplete="off" placeholder="留空保留已保存的密钥">
-                </label>
-                <label class="field">
-                  <span class="field-label">置信度门槛</span>
-                  <input type="number" id="jev-threshold" min="0" max="1" step="0.01" value="0.8">
-                </label>
-                <label class="field">
-                  <span class="field-label">超时（毫秒）</span>
-                  <input type="number" id="jev-timeout" min="250" max="10000" value="2500">
-                </label>
-              </div>
-              <div class="model-actions-row">
-                <button type="button" id="jev-save" class="btn-primary">保存模型设置</button>
-                <button type="button" id="jev-ping" class="btn-secondary">测试模型连接</button>
-              </div>
               <div class="model-test-bar">
                 <input id="jev-text" placeholder="输入测试弹幕验证命中结果" aria-label="测试弹幕">
                 <button type="button" id="jev-test" class="btn-secondary">测试路由</button>
               </div>
               <p id="jev-status" class="live-feedback" role="status"></p>
+              <details class="pool-disclosure live-disclosure" id="model-config-disclosure">
+                <summary class="pool-summary"><span>接口协议、模型与密钥配置</span></summary>
+                <div class="live-disclosure-body">
+                  <div class="model-form-grid">
+                    <label class="field">
+                      <span class="field-label">供应商接口协议</span>
+                      <select id="model-protocol">
+                        <option value="decisions">Decisions API（如 B.AI）</option>
+                        <option value="chat">OpenAI 兼容 · Chat Completions</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span class="field-label">模型 ID</span>
+                      <input id="jev-model" value="jev-1.13.0" placeholder="填写供应商提供的模型 ID">
+                    </label>
+                    <label class="field span-2">
+                      <span class="field-label">供应商接口地址</span>
+                      <input type="url" id="model-endpoint" value="https://api.b.ai/v1/decisions">
+                    </label>
+                    <label class="field span-2">
+                      <span class="field-label">API Key</span>
+                      <input type="password" id="jev-key" autocomplete="off" placeholder="留空保留已保存的密钥">
+                    </label>
+                    <label class="field">
+                      <span class="field-label">置信度门槛</span>
+                      <input type="number" id="jev-threshold" min="0" max="1" step="0.01" value="0.8">
+                    </label>
+                    <label class="field">
+                      <span class="field-label">超时（毫秒）</span>
+                      <input type="number" id="jev-timeout" min="250" max="10000" value="2500">
+                    </label>
+                  </div>
+                  <div class="model-actions-row">
+                    <button type="button" id="jev-save" class="btn-primary">保存模型设置</button>
+                    <button type="button" id="jev-ping" class="btn-secondary">测试模型连接</button>
+                  </div>
+                </div>
+              </details>
             </div>
           </article>
 
@@ -503,6 +518,12 @@
       </header>
       <div class="dialog-video-wrap">
         <video id="preview-dialog-video" controls playsinline></video>
+      </div>
+      <div class="dialog-script-bar">
+        <label class="field">
+          <span class="field-label">素材台词（供语义匹配参考）</span>
+          <input type="text" id="preview-dialog-script" placeholder="补充切片中的实际对白，留空则仅按素材名参考" maxlength="200">
+        </label>
       </div>
       <footer class="dialog-foot">
         <div id="preview-dialog-refs" class="ref-pills"></div>

@@ -55,12 +55,14 @@
     $('voice-key').value = '';
     $('voice-key').disabled = !settings.providers.find(p => p.id === settings.provider)?.requiresKey;
     $('voice-key').placeholder = settings.hasKey ? '留空保留已保存的密钥' : '填写语音 API Key';
-    report('voice-config-state', settings.configured ? '场控设置已保存。' : '请填写语音服务商的 API Key。');
+    const disclosure = $('voice-config-disclosure');
+    if (disclosure && !settings.configured) disclosure.open = true;
+    report('voice-config-state', settings.configured ? '场控设置已保存。' : '请填写语音服务商的 API Key。', settings.configured ? 'success' : 'warn');
     renderControls();
   }
 
   function loadVoiceSettings() {
-    return api('/voice').then(displayVoice).catch(error => report('voice-config-state', error.message));
+    return api('/voice').then(displayVoice).catch(error => report('voice-config-state', error.message, 'error'));
   }
 
   function readBinding() {
@@ -84,8 +86,15 @@
     return body;
   }
 
-  function report(id, message) {
-    $(id).textContent = message;
+  function report(id, message, tone = '') {
+    const node = $(id);
+    if (!node) return;
+    node.textContent = message;
+    if (id === 'live-error') return;
+    const activeTone = message ? tone : '';
+    node.classList.toggle('is-error', activeTone === 'error');
+    node.classList.toggle('is-success', activeTone === 'success');
+    node.classList.toggle('is-warn', activeTone === 'warn');
   }
 
   function time(value, precise = false) {
@@ -110,6 +119,8 @@
   function renderControls() {
     const canConnect = playbackOwner && online;
     const armed = Boolean(liveArmedSession);
+    const envPill = $('env-pill');
+    if (envPill) envPill.dataset.status = !isLocal ? 'offline' : online ? 'online' : 'disconnected';
     $('live-env-label').textContent = isLocal ? (online ? '本机服务在线' : '本机服务未连接') : '本地离线';
     $('live-owner-note').textContent = !isLocal ? '文件模式支持模拟与迁移。启动本机服务后可连接抖音。' :
       playbackOwner ? '此标签负责播放与竖屏输出' : '此标签可观察和识别主播。要绑定或连接，请在工作台点击「在此播放」。';
@@ -143,9 +154,13 @@
     $('voice-arm').disabled = !canConnect || status.state !== 'ready' || !voiceSettings?.configured;
     $('voice-arm').title = voiceSettings?.configured ? '独立于视频自动插播' : '请先完成画外场控的模型设置';
     $('voice-provider').disabled = $('voice-save').disabled = !canConnect || !voiceSettings;
-    $('voice-preview-rocket').disabled = !playbackOwner;
-    $('voice-preview-rocket').textContent = rocketPreview ? '停止试音' : '大火箭试音';
-    $('voice-preview-rocket').setAttribute('aria-pressed', String(Boolean(rocketPreview)));
+    for (const id of ['voice-preview-rocket', 'voice-preview-inline']) {
+      const btn = $(id);
+      if (!btn) continue;
+      btn.disabled = !playbackOwner;
+      btn.textContent = rocketPreview ? '停止试音' : '大火箭试音';
+      btn.setAttribute('aria-pressed', String(Boolean(rocketPreview)));
+    }
     $('live-join').disabled = !playbackOwner;
     $('live-binding').textContent = binding ? '已绑定 ' + binding.anchorName + ' · ' + binding.lookupId : '尚未绑定主播';
     $('live-candidate').hidden = !candidate;
@@ -160,7 +175,7 @@
     try {
       localStorage.setItem(bindingKey, JSON.stringify(value));
     } catch {
-      report('live-feedback', 'Chrome 未允许保存设置，本次打开期间仍可使用绑定。');
+      report('live-feedback', 'Chrome 未允许保存设置，本次打开期间仍可使用绑定。', 'warn');
     }
     renderControls();
   }
@@ -170,7 +185,7 @@
       await api('/live/connect', { mode, lookupId });
       return true;
     } catch (error) {
-      report('live-feedback', error.message);
+      report('live-feedback', error.message, 'error');
       return false;
     }
   }
@@ -219,13 +234,13 @@
       result.confidence != null && '置信度 '+result.confidence,result.ms != null && result.ms+' ms'].filter(Boolean).join(' · ');
   }
   async function modelAction(fn) {
-    try {await fn();} catch(e){report('jev-status',e.message);}
+    try {await fn();} catch(e){report('jev-status',e.message,'error');}
   }
   function displayModel(c) {
     $('model-protocol').value=c.protocol; $('model-endpoint').value=c.endpoint;
     $('jev-enabled').checked=c.enabled; $('jev-model').value=c.model; $('jev-threshold').value=c.threshold;
     $('jev-timeout').value=c.timeout; $('jev-key').value='';
-    report('jev-status',c.hasKey?'密钥已保存':'尚未配置密钥');
+    report('jev-status',c.hasKey?'密钥已保存':'尚未配置密钥',c.hasKey?'success':'warn');
   }
   $('model-protocol').onchange=()=>{
     const decisions=$('model-protocol').value==='decisions';
@@ -233,7 +248,7 @@
     $('model-endpoint').placeholder='https://服务商域名/v1/chat/completions';
     $('jev-model').value=decisions?'jev-1.13.0':'';
     $('jev-key').value='';
-    report('jev-status','切换供应商后请填写对应的模型 ID 和密钥');
+    report('jev-status','切换供应商后请填写对应的模型 ID 和密钥','warn');
   };
   if(isLocal) modelAction(async()=>displayModel(await api('/model')));
   if (!isLocal) report('voice-config-state', '启动本机服务后可配置语音场控。');
@@ -255,7 +270,7 @@
         key: $('voice-key').value || undefined });
       if (provider !== voiceSettings.provider || !settings.configured) closeVoice();
       displayVoice(settings);
-    } catch (error) { report('voice-config-state', error.message); }
+    } catch (error) { report('voice-config-state', error.message, 'error'); }
   };
   function voiceMixer() {
     const mixer = studioSound.mixer();
@@ -268,26 +283,26 @@
     return mixer;
   }
 
-  function stopRocketPreview(message = '试音已停止') {
+  function stopRocketPreview(message = '试音已停止', tone = '') {
     if (!rocketPreview) return;
     rocketPreview = null;
     if (voice.active?.preview) voice.finish(voice.active, message);
-    report('voice-preview-state', message);
+    report('voice-preview-state', message, tone);
     renderControls();
   }
 
   $('voice-preview-rocket').onclick = async () => {
     if (rocketPreview) return stopRocketPreview();
     if (!playbackOwner) return;
-    const feedback = message => report('voice-preview-state', message);
-    if (!online) return feedback('请启动并连接本机工作台服务后试音。');
-    if (!voiceSettings?.configured) return feedback('请先在「画外场控」填写 API Key 和音色，保存场控设置后再试音。');
+    const feedback = (message, tone = '') => report('voice-preview-state', message, tone);
+    if (!online) return feedback('请启动并连接本机工作台服务后试音。', 'warn');
+    if (!voiceSettings?.configured) return feedback('请先在「画外场控」填写 API Key 和音色，保存场控设置后再试音。', 'warn');
     const trial = { at: Date.now() };
     rocketPreview = trial;
     renderControls();
     feedback('正在准备音频输出…');
     const timer = setTimeout(() => {
-      if (rocketPreview === trial) stopRocketPreview('已错过合成时限');
+      if (rocketPreview === trial) stopRocketPreview('已错过合成时限', 'error');
     }, 1000);
     try {
       await studioSound.resume();
@@ -302,11 +317,12 @@
         }
       });
     } catch {
-      if (rocketPreview === trial) stopRocketPreview('音频输出不可用，请重试');
+      if (rocketPreview === trial) stopRocketPreview('音频输出不可用，请重试', 'error');
     } finally {
       clearTimeout(timer);
     }
   };
+  if ($('voice-preview-inline')) $('voice-preview-inline').onclick = () => $('voice-preview-rocket').click();
 
   $('voice-arm').onclick = async () => {
     if (voice.session || voiceOpening) { closeVoice('语音场控已关闭'); renderControls(); return; }
@@ -318,8 +334,8 @@
       await studioSound.resume();
       if (revision !== voiceRevision) return;
       voice.enable(voiceOpening, voiceMixer(), voiceSettings);
-      report('voice-state', '场控已启用，按互动规则独立播报。');
-    } catch { if (revision === voiceRevision) closeVoice('音频输出不可用，请重试'); }
+      report('voice-state', '场控已启用，按互动规则独立播报。', 'success');
+    } catch { if (revision === voiceRevision) { closeVoice(); report('voice-state', '音频输出不可用，请重试', 'error'); } }
     finally { if (revision === voiceRevision) voiceOpening = null; renderControls(); }
   };
   if(!isLocal) {
@@ -331,14 +347,14 @@
     timeout:Number($('jev-timeout').value),key:$('jev-key').value || undefined
   })));
   $('jev-test').onclick=()=>modelAction(async()=>{
-    const text=$('jev-text').value.trim(); if(!text) return report('jev-status','请输入弹幕');
-    const local=matchInteraction('chat',text); if(local.rule) return report('jev-status','关键词命中 · '+(local.clipName || '场控播报'));
+    const text=$('jev-text').value.trim(); if(!text) return report('jev-status','请输入弹幕','warn');
+    const local=matchInteraction('chat',text); if(local.rule) return report('jev-status','关键词命中 · '+(local.clipName || '场控播报'),'success');
     const {result,match}=await decide(text,false,true);
-    report('jev-status',[modelMessage(result),match?.clipName].filter(Boolean).join(' · '));
+    report('jev-status',[modelMessage(result),match?.clipName].filter(Boolean).join(' · '),match?'success':result.outcome==='model_error'?'error':'');
   });
   $('jev-ping').onclick=()=>modelAction(async()=>{
     const result=await api('/decide',{test:true,text:'你好',rules:[{id:'r0',description:'问候'}]});
-    report('jev-status',result.ms!=null?'已连接 · '+result.ms+' ms':modelMessage(result));
+    report('jev-status',result.ms!=null?'已连接 · '+result.ms+' ms':modelMessage(result),result.ms!=null?'success':'warn');
   });
   $('miss-refresh').onclick=()=>modelAction(async()=>{
     const list=$('miss-list'); list.replaceChildren();
@@ -568,13 +584,13 @@
       if (kind !== $('live-target-kind').value || value !== $('live-target').value.trim()) return;
       if (result.state === 'verified' || kind === 'live_url') candidate = { ...result, kind, value };
       report('live-feedback', result.state === 'verified' ? '已识别主播，请核对昵称。' :
-        '暂未确认主播。可以在开播后重试，或用完整链接临时连接。');
+        '暂未确认主播。可以在开播后重试，或用完整链接临时连接。', result.state === 'verified' ? 'success' : 'warn');
     } catch (error) {
       if (kind !== $('live-target-kind').value || value !== $('live-target').value.trim()) return;
       if (kind === 'live_url' && /^https:\/\/live\.douyin\.com\/[A-Za-z0-9_-]{1,128}\/?(?:[?#].*)?$/.test(value)) {
         candidate = { state: 'unconfirmed', lookupId: new URL(value).pathname.split('/')[1], kind, value };
       }
-      report('live-feedback', error.message);
+      report('live-feedback', error.message, 'error');
     } finally {
       resolving = false;
       renderControls();
@@ -586,7 +602,7 @@
     const { kind, value, lookupId, anchorName } = candidate;
     saveBinding({ v: 1, kind, value, lookupId, anchorName, autoWatch: $('live-auto').checked });
     candidate = null;
-    report('live-feedback', '已保存主播绑定');
+    report('live-feedback', '已保存主播绑定', 'success');
     renderControls();
     if (binding.autoWatch) connect(binding.lookupId, 'watch');
   };
@@ -600,7 +616,7 @@
   $('live-stop').onclick = async () => {
     closeVoice();
     renderControls();
-    try { await api('/live/disconnect', {}); } catch (error) { report('live-feedback', error.message); }
+    try { await api('/live/disconnect', {}); } catch (error) { report('live-feedback', error.message, 'error'); }
   };
   $('live-arm').onclick = () => {
     if (!playbackOwner || !online || status.state !== 'ready') return;
@@ -646,9 +662,9 @@
     try {
       if (online) await api('/debug/inject', payload);
       else offlineDebug(payload);
-      report('live-debug-feedback', '已写入事件时间线');
+      report('live-debug-feedback', '已写入事件时间线', 'success');
     } catch (error) {
-      report('live-debug-feedback', error.message);
+      report('live-debug-feedback', error.message, 'error');
     }
   }
 
@@ -656,7 +672,7 @@
     event.preventDefault();
     const type = $('live-debug-type').value;
     const text = $('live-debug-text').value.trim();
-    if (type === 'chat' && !text) return report('live-debug-feedback', '请输入测试弹幕');
+    if (type === 'chat' && !text) return report('live-debug-feedback', '请输入测试弹幕', 'warn');
     inject({ event: { type, actor: { name: '调试观众' }, data: { text } } });
   };
   document.querySelectorAll('[data-live-scenario]').forEach(button => {

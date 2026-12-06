@@ -25,7 +25,10 @@ const paths = {
   moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
   upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M17 8l-5-5-5 5 M12 3v12',
   share: 'M14 3l9 8-9 8v-5C8 14 4 16 1 21c1-9 5-13 13-13z',
-  radio: 'M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0z M8.5 15.5a5 5 0 0 1 0-7 M15.5 8.5a5 5 0 0 1 0 7 M5.7 18.3a9 9 0 0 1 0-12.6 M18.3 5.7a9 9 0 0 1 0 12.6'
+  radio: 'M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0z M8.5 15.5a5 5 0 0 1 0-7 M15.5 8.5a5 5 0 0 1 0 7 M5.7 18.3a9 9 0 0 1 0-12.6 M18.3 5.7a9 9 0 0 1 0 12.6',
+  arrowUp: 'M12 19V5 M5 12l7-7 7 7',
+  arrowDown: 'M12 5v14 M5 12l7 7 7-7',
+  search: 'M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16z M21 21l-4.3-4.3'
 };
 
 function icon(name) {
@@ -434,6 +437,13 @@ function applyLogFilter() {
     row.classList.toggle('is-filtered-out', !match);
     if (match) visible++;
   }
+  const empty = $('logs-empty');
+  if (empty) {
+    empty.hidden = visible > 0;
+    empty.textContent = !list.children.length
+      ? '暂无互动记录，可通过上方模拟器或快捷键 1–4 触发测试。'
+      : '暂无触发视频的互动记录。';
+  }
   $('log-stats').textContent = logFilter === 'all'
     ? '最近 ' + list.children.length + ' 条'
     : '已触发 ' + visible + ' / ' + list.children.length + ' 条';
@@ -689,7 +699,7 @@ document.addEventListener('keydown', e => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const map = { '1': 'join', '2': 'follow', '3': 'like' };
+  const map = { '1': 'join', '2': 'follow', '3': 'like', '4': 'share' };
   if (map[e.key]) {
     e.preventDefault();
     dispatch(map[e.key]);
@@ -702,8 +712,9 @@ function splitClipLabel(name) {
   return match ? { title: match[1], sub: match[2] } : { title: name, sub: '' };
 }
 
-function poolEditor(first, extra, update) {
+function poolEditor(first, extra, update, disclosureKey = '') {
   const box = el('details', 'pool-disclosure');
+  if (disclosureKey) box.dataset.disclosureKey = disclosureKey;
   const selected = poolFor(first, extra);
   const summary = el('summary', 'pool-summary');
   const titleEl = el('span', 'pool-summary-title', '切片池');
@@ -889,6 +900,9 @@ function outputEditor(settings, update) {
 
 function rules() {
   const box = $('rules');
+  const openDisclosures = new Set(
+    [...box.querySelectorAll('details[open][data-disclosure-key]')].map(d => d.dataset.disclosureKey)
+  );
   const header = el('div', 'view-header');
   const headerText = el('div');
   headerText.append(el('h1', '', '互动规则配置'), el('p', '', '为互动事件选择视频切片、场控播报和回应台词。'));
@@ -954,7 +968,7 @@ function rules() {
     { key: 'share', title: '分享直播间', desc: '已识别的分享动作', tile: 'mint', iconName: 'share' }
   ];
   for (const item of eventMeta) {
-    const card = el('div', 'event-card');
+    const card = el('div', 'event-card' + (item.key === 'gift' ? ' is-gift' : ''));
     const top = el('div', 'event-card-top');
     const tile = el('span', 'tile ' + item.tile);
     tile.innerHTML = icon(item.iconName);
@@ -1004,7 +1018,7 @@ function rules() {
       poolEditor(config[item.key], config.pools[item.key], pool => {
         config[item.key] = pool[0] || '';
         config.pools[item.key] = pool.slice(1);
-      })
+      }, 'event:' + item.key)
     );
 
     if (item.key === 'gift') {
@@ -1104,9 +1118,35 @@ function rules() {
     intent.value = r.intent || '';
     intent.onchange = () => { r.intent = intent.value; save(); };
     clipCol.append(intent, outputEditor(actionSettings('chat',r.actions), value => { r.actions = value; }),
-      poolEditor(r.clip, r.extra, pool => { r.clip = pool[0] || ''; r.extra = pool.slice(1); }));
+      poolEditor(r.clip, r.extra, pool => { r.clip = pool[0] || ''; r.extra = pool.slice(1); }, 'rule:' + i));
 
     const actCol = el('div', 'rule-actions-col');
+    const moveUpBtn = el('button', 'rule-order-btn');
+    moveUpBtn.type = 'button';
+    moveUpBtn.title = '上移优先级';
+    moveUpBtn.setAttribute('aria-label', '上移第 ' + (i + 1) + ' 条规则');
+    moveUpBtn.innerHTML = icon('arrowUp');
+    moveUpBtn.disabled = i === 0;
+    moveUpBtn.onclick = () => {
+      if (i <= 0) return;
+      [config.comments[i - 1], config.comments[i]] = [config.comments[i], config.comments[i - 1]];
+      save();
+      rules();
+      presets();
+    };
+    const moveDownBtn = el('button', 'rule-order-btn');
+    moveDownBtn.type = 'button';
+    moveDownBtn.title = '下移优先级';
+    moveDownBtn.setAttribute('aria-label', '下移第 ' + (i + 1) + ' 条规则');
+    moveDownBtn.innerHTML = icon('arrowDown');
+    moveDownBtn.disabled = i === config.comments.length - 1;
+    moveDownBtn.onclick = () => {
+      if (i >= config.comments.length - 1) return;
+      [config.comments[i], config.comments[i + 1]] = [config.comments[i + 1], config.comments[i]];
+      save();
+      rules();
+      presets();
+    };
     const testBtn = el('button', 'btn-secondary btn-sm', '测试');
     testBtn.type = 'button';
     testBtn.onclick = () => {
@@ -1128,7 +1168,7 @@ function rules() {
       presets();
       toast('已删除第 ' + (i + 1) + ' 条弹幕规则');
     };
-    actCol.append(testBtn, delBtn);
+    actCol.append(moveUpBtn, moveDownBtn, testBtn, delBtn);
 
     row.append(idxBadge, kwCol, clipCol, actCol);
     list.append(row);
@@ -1145,6 +1185,7 @@ function rules() {
   // 4. Clip Scripts Card
   const scriptsCard = el('section', 'settings-card');
   const scripts = el('details', 'scripts-disclosure');
+  scripts.dataset.disclosureKey = 'scripts';
   const scriptsSummary = el('summary', 'scripts-summary');
   const scriptsTitle = el('div', 'scripts-summary-text');
   scriptsTitle.append(
@@ -1172,6 +1213,10 @@ function rules() {
   scriptsCard.append(scripts);
 
   box.replaceChildren(header, idleCard, eventCard, dmCard, scriptsCard);
+  for (const key of openDisclosures) {
+    const target = box.querySelector(`details[data-disclosure-key="${CSS.escape(key)}"]`);
+    if (target) target.open = true;
+  }
   if (!playbackOwner) {
     for (const control of box.querySelectorAll('.settings-card input, .settings-card select, .settings-card button')) {
       control.disabled = true;
@@ -1265,6 +1310,9 @@ async function importMediaFiles(fileList) {
 async function deleteLocalClip(name) {
   const meta = clipMeta.get(name);
   if (!playbackOwner || !meta || meta.builtin) return;
+  const refs = getClipRefs(name);
+  const refHint = refs.length ? `\n该素材目前绑定在：${refs.join('、')}，删除后将自动解除引用。` : '';
+  if (!window.confirm(`确定永久删除本地素材「${name}」吗？${refHint}`)) return;
   try {
     if (db) {
       await new Promise((res, rej) => {
@@ -1317,14 +1365,33 @@ async function deleteLocalClip(name) {
 
 const previewDialog = $('media-preview-dialog');
 const previewVideo = $('preview-dialog-video');
+const previewScriptInput = $('preview-dialog-script');
+let previewingClip = '';
+let mediaFilter = 'all';
+let mediaQuery = '';
+
+if (previewScriptInput) {
+  previewScriptInput.onchange = () => {
+    if (!previewingClip || !playbackOwner) return;
+    config.lines[previewingClip] = previewScriptInput.value.trim();
+    save();
+    if (!$('media').hidden) media();
+  };
+}
 
 function openMediaPreview(name) {
   const c = clips.get(name);
   if (!c) return;
+  previewingClip = name;
   const meta = clipMeta.get(name);
   $('preview-dialog-title').textContent = name;
   const durText = meta?.duration ? ' · 时长 ' + formatTime(meta.duration) : '';
   $('preview-dialog-meta').textContent = (meta?.builtin ? '内置预置素材' : '本地导入素材') + durText;
+
+  if (previewScriptInput) {
+    previewScriptInput.value = config.lines[name] || '';
+    previewScriptInput.disabled = !playbackOwner;
+  }
 
   const refs = getClipRefs(name);
   const refsBox = $('preview-dialog-refs');
@@ -1344,6 +1411,7 @@ function closeMediaPreview() {
 }
 
 previewDialog.addEventListener('close', () => {
+  previewingClip = '';
   previewVideo.pause();
   previewVideo.removeAttribute('src');
   previewVideo.load();
@@ -1366,6 +1434,7 @@ function media() {
   const box = $('media');
   const builtinCount = [...clipMeta.values()].filter(m => m.builtin).length;
   const localCount = clips.size - builtinCount;
+  const unusedCount = [...clips.keys()].filter(name => !getClipRefs(name).length).length;
 
   const header = el('div', 'view-header');
   const titleWrap = el('div');
@@ -1409,9 +1478,57 @@ function media() {
     if (e.dataTransfer?.files?.length) importMediaFiles(e.dataTransfer.files);
   });
 
+  const toolbar = el('div', 'media-toolbar');
+  const filterGroup = el('div', 'segmented media-filters');
+  filterGroup.setAttribute('role', 'group');
+  filterGroup.setAttribute('aria-label', '筛选素材');
+  const filterDefs = [
+    ['all', '全部 ' + clips.size],
+    ['builtin', '内置 ' + builtinCount],
+    ['local', '本地导入 ' + localCount],
+    ['unused', '未绑定 ' + unusedCount]
+  ];
+  for (const [key, label] of filterDefs) {
+    const btn = el('button', mediaFilter === key ? 'active' : '', label);
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(mediaFilter === key));
+    btn.onclick = () => { mediaFilter = key; media(); };
+    filterGroup.append(btn);
+  }
+  const searchWrap = el('div', 'media-search');
+  const searchIcon = el('span', 'media-search-icon');
+  searchIcon.innerHTML = icon('search');
+  const searchInput = el('input');
+  searchInput.type = 'search';
+  searchInput.placeholder = '搜索素材名称或台词…';
+  searchInput.setAttribute('aria-label', '搜索素材');
+  searchInput.value = mediaQuery;
+  searchInput.oninput = () => {
+    mediaQuery = searchInput.value;
+    const pos = searchInput.selectionStart;
+    media();
+    const nextInput = $('media').querySelector('.media-search input');
+    if (nextInput) {
+      nextInput.focus();
+      if (pos != null) nextInput.setSelectionRange(pos, pos);
+    }
+  };
+  searchWrap.append(searchIcon, searchInput);
+  toolbar.append(filterGroup, searchWrap);
+
   const grid = el('div', 'media-grid');
+  const q = mediaQuery.trim().toLowerCase();
+  let shown = 0;
   for (const [name, c] of clips) {
     const meta = clipMeta.get(name) || { builtin: true, duration: null };
+    const refs = getClipRefs(name);
+    const lineText = config.lines[name] || '';
+    if (mediaFilter === 'builtin' && !meta.builtin) continue;
+    if (mediaFilter === 'local' && meta.builtin) continue;
+    if (mediaFilter === 'unused' && refs.length) continue;
+    if (q && !name.toLowerCase().includes(q) && !lineText.toLowerCase().includes(q)) continue;
+    shown++;
+
     const card = el('article', 'media-card');
 
     const thumbBtn = el('button', 'media-thumb-btn');
@@ -1451,7 +1568,6 @@ function media() {
     titleEl.title = name;
     titleRow.append(titleEl);
 
-    const refs = getClipRefs(name);
     const refBox = el('div', 'ref-pills');
     if (refs.length) {
       refs.forEach(r => refBox.append(el('span', 'ref-pill', r)));
@@ -1459,8 +1575,11 @@ function media() {
       refBox.append(el('span', 'ref-pill is-unused', '未绑定规则'));
     }
 
+    const scriptPreview = el('p', 'media-script-preview' + (lineText ? '' : ' is-empty'), lineText ? '“' + lineText + '”' : '未填写台词 · 预览时可编辑');
+    if (lineText) scriptPreview.title = lineText;
+
     const foot = el('div', 'media-card-foot');
-    const previewLink = el('button', 'text-btn', '预览试播');
+    const previewLink = el('button', 'text-btn', '预览 / 台词');
     previewLink.type = 'button';
     previewLink.onclick = () => openMediaPreview(name);
     foot.append(previewLink);
@@ -1482,18 +1601,16 @@ function media() {
       foot.append(el('span', 'section-tip', '预置素材'));
     }
 
-    const transcript = el('input', 'media-script-input');
-    transcript.disabled = !playbackOwner;
-    transcript.placeholder = '补充素材台词（供语义匹配参考）';
-    transcript.setAttribute('aria-label', name + '素材台词');
-    transcript.value = config.lines[name] || '';
-    transcript.onchange = () => { config.lines[name] = transcript.value; save(); };
-    body.append(titleRow, refBox, transcript, foot);
+    body.append(titleRow, refBox, scriptPreview, foot);
     card.append(thumbBtn, body);
     grid.append(card);
   }
 
-  box.replaceChildren(header, dropzone, grid);
+  if (!shown) {
+    grid.append(el('p', 'media-empty-state', '没有匹配的素材，试试切换筛选条件或清空搜索关键词。'));
+  }
+
+  box.replaceChildren(header, dropzone, toolbar, grid);
 }
 
 /* ---------- Navigation Switching ---------- */
@@ -1550,7 +1667,7 @@ function becomePlaybackOwner() {
   presets();
   next();
   renderPlaybackOwner();
-  log('工作台已就绪', '进入待机轮播，可通过模拟器或快捷键 1/2/3 测试互动。', 'screen');
+  log('工作台已就绪', '进入待机轮播，可通过模拟器或快捷键 1/2/3/4 测试互动。', 'screen');
 }
 
 function stopOwningPlayback() {
